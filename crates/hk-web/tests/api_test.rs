@@ -99,6 +99,19 @@ async fn environment_overview_uses_local_home_and_requires_the_web_token() {
 }
 
 #[tokio::test]
+async fn unauthenticated_web_mode_cannot_publish_environment_assignments() {
+    let (mut state, _tmp) = test_state();
+    state.token = None;
+    let response = hk_web::router::build_router(state).oneshot(
+        Request::post("/api/update_environment_assignments")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"expected_revision":"fixture","environment":"00000000-0000-0000-0000-000000000001","profiles":[],"skill_groups":[]}"#))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn list_extensions_returns_array() {
     let (state, _tmp) = test_state();
     let app = hk_web::router::build_router(state);

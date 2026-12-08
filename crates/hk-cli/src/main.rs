@@ -151,6 +151,16 @@ enum LibraryCommand {
     Status,
     /// Fetch and validate the latest library metadata
     Refresh,
+    /// Replace an environment's profile and skill-group assignments in Git
+    Assign {
+        environment: uuid::Uuid,
+        #[arg(long)]
+        expected_revision: String,
+        #[arg(long = "profile")]
+        profiles: Vec<uuid::Uuid>,
+        #[arg(long = "skill-group")]
+        skill_groups: Vec<uuid::Uuid>,
+    },
     /// Review or authorize a tracked Markdown instruction file or agent definition
     Document {
         profile: uuid::Uuid,
@@ -271,6 +281,17 @@ fn main() -> Result<()> {
             LibraryCommand::Connect { remote, branch } => library.connect(&remote, &branch)?,
             LibraryCommand::Status => library.status()?,
             LibraryCommand::Refresh => library.refresh()?,
+            LibraryCommand::Assign {
+                environment,
+                expected_revision,
+                profiles,
+                skill_groups,
+            } => library.update_assignments(hk_core::distributed::EnvironmentAssignments {
+                expected_revision,
+                environment,
+                profiles: profiles.into_iter().collect(),
+                skill_groups: skill_groups.into_iter().collect(),
+            })?,
             LibraryCommand::FollowSkillRepository { remote } => {
                 println!("{}", library.follow_skill_repository(&remote)?);
                 return Ok(());

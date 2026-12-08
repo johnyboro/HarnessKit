@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { transport } from "@/lib/transport";
 import EnvironmentsPage from "../environments";
@@ -45,7 +45,63 @@ describe("environment overview", () => {
     expect(
       screen.getByText("Remote actual state is unknown."),
     ).toBeInTheDocument();
-    expect(screen.getByText("Research · codex")).toBeInTheDocument();
+    expect(
+      screen.getByText("Research · codex", { selector: "li" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("hermes · default · work")).toBeInTheDocument();
+  });
+
+  it("publishes the selected profiles and skill groups against the displayed revision", async () => {
+    const manifest = {
+      profiles: { research: { name: "Research", harness: "hermes" } },
+      environments: { remote: { name: "Mini PC", profiles: [] } },
+      skill_groups: { common: { name: "Common" } },
+    };
+    vi.mocked(transport)
+      .mockResolvedValueOnce({
+        local: null,
+        roots: [],
+        library: { revision: "initial", manifest },
+      })
+      .mockResolvedValueOnce({
+        revision: "updated",
+        manifest: {
+          ...manifest,
+          environments: {
+            remote: {
+              name: "Mini PC",
+              profiles: ["research"],
+              skills: { groups: ["common"] },
+            },
+          },
+        },
+      });
+    render(<EnvironmentsPage />);
+    fireEvent.click(
+      await screen.findByText("Edit desired assignments", {
+        selector: "summary",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Research · hermes" }),
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Common" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Publish assignments to Git" }),
+    );
+    await waitFor(() => {
+      expect(transport).toHaveBeenLastCalledWith(
+        "update_environment_assignments",
+        {
+          change: {
+            expected_revision: "initial",
+            environment: "remote",
+            profiles: ["research"],
+            skill_groups: ["common"],
+          },
+        },
+      );
+    });
+    expect(await screen.findByText("Skill group: Common")).toBeInTheDocument();
   });
 });

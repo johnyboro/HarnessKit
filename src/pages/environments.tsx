@@ -3,6 +3,21 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { transport } from "@/lib/transport";
 
+type LibrarySnapshot = {
+  revision: string;
+  manifest: {
+    profiles: Record<string, { name: string; harness: string }>;
+    environments: Record<string, EnvironmentDefinition>;
+    skill_groups?: Record<string, { name: string }>;
+  };
+};
+
+type EnvironmentDefinition = {
+  name: string;
+  profiles: string[];
+  skills?: { groups?: string[] };
+};
+
 type EnvironmentOverview = {
   local: { id: string; name: string } | null;
   roots: {
@@ -14,16 +29,102 @@ type EnvironmentOverview = {
     path: string;
     assets: { kind: string; relative_path: string }[];
   }[];
-  library: {
-    revision: string;
-    manifest: {
-      profiles: Record<string, { name: string; harness: string }>;
-      environments: Record<string, { name: string; profiles: string[] }>;
-    };
-  } | null;
+  library: LibrarySnapshot | null;
 };
 
 const card = "space-y-3 rounded-xl border border-border bg-card p-5";
+
+function AssignmentEditor({
+  library,
+  environment,
+  saved,
+}: {
+  library: LibrarySnapshot;
+  environment: string;
+  saved: (library: LibrarySnapshot) => void;
+}) {
+  const { t } = useTranslation("environments");
+  const current = library.manifest.environments[environment];
+  const [profiles, setProfiles] = useState(current.profiles);
+  const [groups, setGroups] = useState(current.skills?.groups ?? []);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+
+  function toggle(selection: string[], id: string, checked: boolean) {
+    return checked
+      ? [...selection, id]
+      : selection.filter((item) => item !== id);
+  }
+
+  async function save() {
+    setSaving(true);
+    setError(undefined);
+    try {
+      saved(
+        await transport<LibrarySnapshot>("update_environment_assignments", {
+          change: {
+            expected_revision: library.revision,
+            environment,
+            profiles,
+            skill_groups: groups,
+          },
+        }),
+      );
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const profileOptions = Object.entries(library.manifest.profiles);
+  const groupOptions = Object.entries(library.manifest.skill_groups ?? {});
+  return (
+    <details className="space-y-3 rounded-lg border border-border p-3 text-sm">
+      <summary className="cursor-pointer font-medium">
+        {t("editAssignments")}
+      </summary>
+      <fieldset disabled={saving} className="space-y-3">
+        <legend className="sr-only">{t("editAssignments")}</legend>
+        <p className="font-medium">{t("profiles")}</p>
+        {profileOptions.map(([id, profile]) => (
+          <label key={id} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={profiles.includes(id)}
+              onChange={(event) =>
+                setProfiles(toggle(profiles, id, event.target.checked))
+              }
+            />
+            {profile.name} · {profile.harness}
+          </label>
+        ))}
+        <p className="font-medium">{t("skillGroups")}</p>
+        {groupOptions.map(([id, group]) => (
+          <label key={id} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={groups.includes(id)}
+              onChange={(event) =>
+                setGroups(toggle(groups, id, event.target.checked))
+              }
+            />
+            {group.name}
+          </label>
+        ))}
+        {groupOptions.length === 0 && <p>{t("noGroups")}</p>}
+        <button
+          type="button"
+          className="rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-60"
+          onClick={() => void save()}
+        >
+          {saving ? t("publishing") : t("publishAssignments")}
+        </button>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+    </details>
+  );
+}
 
 export default function EnvironmentsPage() {
   const { t } = useTranslation("environments");
@@ -166,6 +267,23 @@ export default function EnvironmentsPage() {
                         );
                       })}
                     </ul>
+                    {(environment.skills?.groups ?? []).map((id) => (
+                      <p key={id} className="text-sm">
+                        {t("skillGroup")}:{" "}
+                        {library.manifest.skill_groups?.[id]?.name}
+                      </p>
+                    ))}
+                    <AssignmentEditor
+                      key={`${library.revision}:${selectedId}`}
+                      library={library}
+                      environment={selectedId}
+                      saved={(updated) =>
+                        setOverview(
+                          (current) =>
+                            current && { ...current, library: updated },
+                        )
+                      }
+                    />
                   </>
                 )}
               </>

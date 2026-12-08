@@ -525,6 +525,46 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         fs::read_to_string(second_profile.join("SOUL.md")).unwrap(),
         "# Local edit\n"
     );
+    let remote_environment = second_identity["id"].as_str().unwrap();
+    let received = library(&first, &["refresh"]);
+    assert!(
+        !hk(&first)
+            .args([
+                "library",
+                "assign",
+                remote_environment,
+                "--expected-revision",
+                approved
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let assigned = library(
+        &first,
+        &[
+            "assign",
+            remote_environment,
+            "--expected-revision",
+            received["revision"].as_str().unwrap(),
+            "--profile",
+            opencode,
+        ],
+    );
+    assert_eq!(
+        assigned["manifest"]["environments"][remote_environment]["profiles"],
+        json!([opencode])
+    );
+    assert_ne!(
+        assigned["revision"],
+        library(&second, &["status"])["revision"]
+    );
+    assert_eq!(assigned, library(&second, &["refresh"]));
+    assert_eq!(
+        fs::read_to_string(second_profile.join("SOUL.md")).unwrap(),
+        "# Local edit\n"
+    );
 }
 
 #[test]

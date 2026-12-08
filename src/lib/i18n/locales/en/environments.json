@@ -14,5 +14,12 @@
   "noEnvironments": "No registered environments.",
   "noProfiles": "No assigned profiles.",
   "localState": "See local discovery for detected roots.",
-  "remoteState": "Remote actual state is unknown."
+  "remoteState": "Remote actual state is unknown.",
+  "editAssignments": "Edit desired assignments",
+  "publishAssignments": "Publish assignments to Git",
+  "publishing": "Publishing…",
+  "profiles": "Profiles",
+  "skillGroup": "Skill group",
+  "skillGroups": "Skill groups",
+  "noGroups": "No skill groups defined in the library."
 }

@@ -48,3 +48,15 @@ pub async fn environment_overview()
     .await
     .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
 }
+
+#[tauri::command]
+pub async fn update_environment_assignments(
+    change: hk_core::distributed::EnvironmentAssignments,
+) -> Result<hk_core::distributed::LibrarySnapshot, hk_core::HkError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hk_core::distributed::Library::new(hk_core::home_dir().join(".harnesskit"))
+            .update_assignments(change)
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}

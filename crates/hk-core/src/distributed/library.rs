@@ -1,10 +1,10 @@
 use super::skill_groups::{SkillGroup, SkillSelection};
 use super::{DiscoveredRoot, EnvironmentIdentity, Harness, inventory::discover_at};
-use crate::{git, sanitize};
+use crate::{HkError, git, sanitize};
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -23,6 +23,15 @@ pub struct EnvironmentOverview {
     pub local: Option<EnvironmentIdentity>,
     pub roots: Vec<DiscoveredRoot>,
     pub library: Option<LibrarySnapshot>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentAssignments {
+    pub expected_revision: String,
+    pub environment: Uuid,
+    pub profiles: BTreeSet<Uuid>,
+    pub skill_groups: BTreeSet<Uuid>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -209,6 +218,52 @@ impl Library {
             roots: discover_at(home)?,
             library,
         })
+    }
+
+    /// Change desired assignments in Git. The target environment need not be
+    /// online. The editor must have reviewed the current library revision.
+    pub fn update_assignments(
+        &self,
+        change: EnvironmentAssignments,
+    ) -> Result<LibrarySnapshot, HkError> {
+        let internal = |error: anyhow::Error| HkError::Internal(format!("{error:#}"));
+        let _lock = self.lock().map_err(internal)?;
+        let mut snapshot = self.refresh_locked().map_err(internal)?;
+        if snapshot.revision != change.expected_revision {
+            return Err(HkError::Conflict(
+                "Library changed; reload desired assignments and try again".into(),
+            ));
+        }
+        let environment = snapshot
+            .manifest
+            .environments
+            .get_mut(&change.environment)
+            .ok_or_else(|| HkError::NotFound("Environment is not registered".into()))?;
+        let profiles: Vec<_> = change.profiles.into_iter().collect();
+        if profiles == environment.profiles && change.skill_groups == environment.skills.groups {
+            return Ok(snapshot);
+        }
+        environment.profiles = profiles;
+        environment.skills.groups = change.skill_groups;
+        snapshot
+            .manifest
+            .validate()
+            .map_err(|error| HkError::Validation(error.to_string()))?;
+        let manifest = serde_json::to_string_pretty(&snapshot.manifest)?;
+        if manifest.len() as u64 + 1 > MAX_MANIFEST_BYTES {
+            return Err(HkError::Validation(
+                "Updated library manifest is too large".into(),
+            ));
+        }
+        snapshot.revision = self
+            .publish_asset(
+                &snapshot.revision,
+                MANIFEST,
+                &format!("{manifest}\n"),
+                "Update environment assignments",
+            )
+            .map_err(internal)?;
+        Ok(snapshot)
     }
 
     /// Fetch and accept a validated fast-forward of the currently tracked branch.

@@ -9,7 +9,7 @@ mod skill_groups;
 
 pub use documents::{DocumentAction, DocumentReport, DocumentReview};
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
-pub use library::{EnvironmentOverview, Library, LibrarySnapshot};
+pub use library::{EnvironmentAssignments, EnvironmentOverview, Library, LibrarySnapshot};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
 pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference};
 
