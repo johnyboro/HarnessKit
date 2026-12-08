@@ -1,0 +1,374 @@
+//! Whole-document sync for explicitly selected native Markdown files.
+//! Free-form content always requires a local, byte-specific approval.
+
+use super::library::SyncPolicy;
+use super::native_file::{read_regular, replace, save_state};
+use super::{AssetIdentity, AssetKind, EnvironmentIdentity, Harness, Library, discover};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+use uuid::Uuid;
+
+pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
+    match (harness, path) {
+        (Harness::Codex, "AGENTS.md" | "AGENTS.override.md")
+        | (Harness::Opencode, "AGENTS.md")
+        | (Harness::Hermes, "SOUL.md") => Ok(AssetKind::Instructions),
+        (Harness::Opencode, path) => {
+            let stem = path
+                .strip_prefix("agents/")
+                .or_else(|| path.strip_prefix("agent/"))
+                .and_then(|filename| filename.strip_suffix(".md"))
+                .context("Expected an OpenCode agent Markdown path")?;
+            ensure!(
+                !stem.is_empty()
+                    && stem.len() <= 100
+                    && stem
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+                "OpenCode agent filenames must use letters, numbers, dashes, or underscores"
+            );
+            let upper = stem.to_ascii_uppercase();
+            let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str())
+                || ["COM", "LPT"].iter().any(|prefix| {
+                    upper.strip_prefix(prefix).is_some_and(|suffix| {
+                        suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit()
+                    })
+                });
+            ensure!(!reserved, "Reserved native filename");
+            Ok(AssetKind::CustomAgent)
+        }
+        _ => bail!("Unsupported native instruction path"),
+    }
+}
+
+fn validate_document(kind: AssetKind, text: &str) -> Result<()> {
+    ensure!(
+        !text.contains('\0')
+            && !text
+                .lines()
+                .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> ")),
+        "Document contains binary data or unresolved merge markers"
+    );
+    ensure!(
+        !crate::auditor::rules::contains_literal_secret(text),
+        "Document appears to contain a plaintext secret"
+    );
+    if kind == AssetKind::CustomAgent {
+        let mut lines = text.lines();
+        ensure!(
+            lines.next() == Some("---"),
+            "Agent must begin with YAML front matter"
+        );
+        let mut front_matter = String::new();
+        loop {
+            match lines.next() {
+                Some("---") => break,
+                Some(line) => {
+                    front_matter.push_str(line);
+                    front_matter.push('\n');
+                }
+                None => bail!("Unclosed agent front matter"),
+            }
+        }
+        let fields: serde_yaml::Mapping = serde_yaml::from_str(&front_matter)
+            .map_err(|_| anyhow::anyhow!("Invalid agent YAML front matter"))?;
+        ensure!(
+            fields
+                .get("description")
+                .and_then(serde_yaml::Value::as_str)
+                .is_some_and(|description| !description.trim().is_empty()),
+            "Agent front matter requires a description"
+        );
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentStatus {
+    Untracked,
+    MissingRoot,
+    MissingDocument,
+    Current,
+    ReadyToApply,
+    LocalChange,
+    Conflict,
+    Withdrawn,
+    Applied,
+    Published,
+}
+
+pub enum DocumentAction<'a> {
+    Review(DocumentReview),
+    Apply(&'a str),
+    Publish(&'a str),
+}
+
+pub enum DocumentReview {
+    Summary,
+    Local,
+    Incoming,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DocumentReport {
+    pub status: DocumentStatus,
+    pub asset: AssetIdentity,
+    pub revision: String,
+    pub local_sha256: Option<String>,
+    pub incoming_sha256: Option<String>,
+    pub base_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    policy: SyncPolicy,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Deployment {
+    environment: Uuid,
+    asset: AssetIdentity,
+    revision: String,
+    sha256: String,
+}
+
+fn sha256(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+/// Check the one optional child directory without following a symlink.
+fn ensure_parent(root: &Path, path: &Path, create: bool) -> Result<()> {
+    let parent = path.parent().context("Missing document directory")?;
+    if parent == root {
+        return Ok(());
+    }
+    match fs::symlink_metadata(parent) {
+        Err(error) if error.kind() == ErrorKind::NotFound && !create => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(fs::create_dir(parent)?),
+        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
+        Ok(_) => bail!(
+            "Document parent is not a regular directory: {}",
+            parent.display()
+        ),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn document_status(
+    local: Option<&str>,
+    base: Option<&str>,
+    incoming: Option<&str>,
+) -> DocumentStatus {
+    match (local, base, incoming) {
+        (_, Some(_), None) => DocumentStatus::Withdrawn,
+        (None, None, None) => DocumentStatus::MissingDocument,
+        (Some(_), None, None) => DocumentStatus::LocalChange,
+        (local, _, incoming) if local == incoming => DocumentStatus::Current,
+        (local, base, _) if local == base => DocumentStatus::ReadyToApply,
+        (_, base, incoming) if base == incoming => DocumentStatus::LocalChange,
+        _ => DocumentStatus::Conflict,
+    }
+}
+
+impl Library {
+    pub fn document(
+        &self,
+        profile: Uuid,
+        relative: &str,
+        selector: &str,
+        native_profile: Option<&str>,
+        action: DocumentAction<'_>,
+    ) -> Result<DocumentReport> {
+        let _lock = self.lock()?;
+        let snapshot = match action {
+            DocumentAction::Publish(_) => self.refresh_locked()?,
+            _ => self.status()?,
+        };
+        let identity = EnvironmentIdentity::load(self.data_dir())?
+            .context("Initialize the local environment first")?;
+        ensure!(
+            snapshot
+                .manifest
+                .assigned_to(&identity)
+                .is_some_and(|environment| environment.profiles.contains(&profile)),
+            "Profile is not assigned to this environment"
+        );
+        let definition = &snapshot.manifest.profiles[&profile];
+        let kind = document_kind(definition.harness, relative)?;
+        let policy = definition
+            .documents
+            .get(relative)
+            .context("Document is not tracked by this profile")?
+            .or(definition.policy)
+            .unwrap_or(snapshot.manifest.default_policy);
+        let mut report = DocumentReport {
+            status: DocumentStatus::Untracked,
+            asset: AssetIdentity {
+                library_id: snapshot.manifest.id,
+                profile_id: profile,
+                harness: definition.harness,
+                kind,
+                relative_path: relative.into(),
+            },
+            revision: snapshot.revision,
+            local_sha256: None,
+            incoming_sha256: None,
+            base_sha256: None,
+            content: None,
+            policy,
+        };
+        if policy == SyncPolicy::Untracked {
+            return Ok(report);
+        }
+        ensure!(
+            !matches!(action, DocumentAction::Publish(_)) || policy != SyncPolicy::Subscribe,
+            "Subscribe policy does not allow publication"
+        );
+        let repository_path = format!("profiles/{profile}/{relative}");
+        let incoming = self.read_document(&report.revision, &repository_path)?;
+        report.incoming_sha256 = incoming.as_deref().map(sha256);
+        if matches!(action, DocumentAction::Review(DocumentReview::Incoming)) {
+            report.content.clone_from(&incoming);
+        }
+        let native_profile = match definition.harness {
+            Harness::Hermes => Some(native_profile.unwrap_or("default")),
+            _ => {
+                ensure!(
+                    native_profile.is_none(),
+                    "This harness does not use a Hermes profile selector"
+                );
+                None
+            }
+        };
+        let found = discover()?.into_iter().find(|root| {
+            root.selector.harness == definition.harness
+                && root.selector.root == selector
+                && root.selector.native_profile.as_deref() == native_profile
+        });
+        let Some(found) = found else {
+            report.status = DocumentStatus::MissingRoot;
+            return Ok(report);
+        };
+        let root = dunce::canonicalize(found.path)?;
+        let path = root.join(relative);
+        ensure_parent(&root, &path, false)?;
+        let local = read_regular(&path)?;
+        report.local_sha256 = local.as_deref().map(sha256);
+        if matches!(action, DocumentAction::Review(DocumentReview::Local)) {
+            report.content.clone_from(&local);
+        }
+        let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
+        let state_path = self.data_dir().join(format!("document-{key:x}.json"));
+        let state: Option<Deployment> = read_regular(&state_path)?
+            .map(|contents| serde_json::from_str(&contents))
+            .transpose()
+            .context("Invalid deployment state")?;
+        if let Some(state) = state {
+            ensure!(
+                state.asset == report.asset && state.environment == identity.id,
+                "This file is already managed by another environment, library, or profile"
+            );
+            report.base_sha256 = Some(state.sha256);
+        }
+        report.status = document_status(
+            report.local_sha256.as_deref(),
+            report.base_sha256.as_deref(),
+            report.incoming_sha256.as_deref(),
+        );
+        let accepted = match action {
+            DocumentAction::Apply(hash)
+                if matches!(
+                    report.status,
+                    DocumentStatus::Current | DocumentStatus::ReadyToApply
+                ) =>
+            {
+                ensure!(
+                    report.incoming_sha256.as_deref() == Some(hash),
+                    "Incoming document changed or does not match the reviewed SHA-256"
+                );
+                let incoming = incoming.as_deref().context("Missing incoming document")?;
+                validate_document(kind, incoming)?;
+                if report.status == DocumentStatus::ReadyToApply {
+                    ensure_parent(&root, &path, true)?;
+                    replace(&path, local.as_deref(), incoming)?;
+                    report.status = DocumentStatus::Applied;
+                }
+                hash
+            }
+            DocumentAction::Publish(hash) if report.status == DocumentStatus::LocalChange => {
+                ensure!(
+                    report.local_sha256.as_deref() == Some(hash),
+                    "Local document changed or does not match the reviewed SHA-256"
+                );
+                let local = local
+                    .as_deref()
+                    .context("Publishing a deleted document is unsupported")?;
+                validate_document(kind, local)?;
+                report.revision = self.publish_asset(
+                    &report.revision,
+                    &repository_path,
+                    local,
+                    "Update tracked harness document",
+                )?;
+                report.status = DocumentStatus::Published;
+                hash
+            }
+            _ => return Ok(report),
+        };
+        save_state(
+            &state_path,
+            &Deployment {
+                environment: identity.id,
+                asset: report.asset.clone(),
+                revision: report.revision.clone(),
+                sha256: accepted.to_owned(),
+            },
+        )?;
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_paths_are_harness_specific_and_portable() {
+        assert!(document_kind(Harness::Hermes, "SOUL.md").is_ok());
+        assert!(document_kind(Harness::Opencode, "agents/research.md").is_ok());
+        for path in [
+            "agents/../AGENTS.md",
+            "agent/NUL.md",
+            "agents/a:stream.md",
+            "agents/a\\b.md",
+            "auth.json",
+            "memory.md",
+        ] {
+            assert!(document_kind(Harness::Opencode, path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn refuses_invalid_front_matter_and_merge_markers() {
+        assert!(
+            validate_document(
+                AssetKind::CustomAgent,
+                "---\ndescription: Tests\n---\nBody\n"
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_document(
+                AssetKind::CustomAgent,
+                "---\ndescription: [unfinished\n---\nBody"
+            )
+            .is_err()
+        );
+        assert!(validate_document(AssetKind::Instructions, "<<<<<<< HEAD\nBody").is_err());
+        assert!(validate_document(AssetKind::Instructions, "-----BEGIN PRIVATE KEY-----").is_err());
+    }
+}

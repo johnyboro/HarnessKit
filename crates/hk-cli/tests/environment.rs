@@ -43,6 +43,35 @@ impl Drop for WatcherProcess {
     }
 }
 
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "user.name=HarnessKit Test",
+            "-c",
+            "user.email=hk@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn library(home: &Path, args: &[&str]) -> Value {
+    let output = hk(home).arg("library").args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 #[test]
 fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
     let fixture = tempfile::tempdir().unwrap();
@@ -51,33 +80,6 @@ fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
     let first = fixture.path().join("first");
     let second = fixture.path().join("second");
     fs::create_dir(&author).unwrap();
-    let git = |dir: &Path, args: &[&str]| {
-        let output = Command::new("git")
-            .current_dir(dir)
-            .args([
-                "-c",
-                "user.name=HarnessKit Test",
-                "-c",
-                "user.email=hk@example.invalid",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    };
-    let library = |home: &Path, args: &[&str]| {
-        let output = hk(home).arg("library").args(args).output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()
-    };
     let left = environment(&first, &["init", "Left"]);
     let right = environment(&second, &["init", "Right"]);
     let url = format!("file://{}", remote.display());
@@ -303,6 +305,226 @@ fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
             .success()
     );
     assert_eq!(library(&second, &["status"]), updated);
+}
+
+#[test]
+fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo");
+    let first = fixture.path().join("first");
+    let second = fixture.path().join("second");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "--bare", "--initial-branch=main"]);
+    let author = fixture.path().join("author");
+    fs::create_dir(&author).unwrap();
+    git(&author, &["init", "--initial-branch=main"]);
+
+    let first_identity = environment(&first, &["init", "First"]);
+    let second_identity = environment(&second, &["init", "Second"]);
+    let hermes = "77ba5426-adc0-431a-bfd9-34648a2d398a";
+    let opencode = "ce1277ac-402a-45a2-a3fe-aa3faa3b40b2";
+    let manifest = json!({
+        "version": 1,
+        "id": "fd4471cc-9945-45da-8a8e-550cc8ba79d8",
+        "default_policy": "automatic",
+        "profiles": {
+            (hermes): { "harness": "hermes", "name": "Research", "documents": {"SOUL.md": null} },
+            (opencode): { "harness": "opencode", "name": "Research agent",
+                "documents": {"agents/research.md": "subscribe"} }
+        },
+        "environments": {
+            (first_identity["id"].as_str().unwrap()): { "name": "First", "profiles": [hermes] },
+            (second_identity["id"].as_str().unwrap()): { "name": "Second", "profiles": [hermes, opencode] }
+        }
+    });
+    fs::write(author.join("harnesskit.json"), manifest.to_string()).unwrap();
+    let agent = author.join(format!("profiles/{opencode}/agents/research.md"));
+    fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    let agent_text =
+        "---\ndescription: Research helper\nmode: subagent\n---\n\nUse cited sources.\n\n";
+    fs::write(&agent, agent_text).unwrap();
+    let url = format!("file://{}", repo.display());
+    git(&author, &["add", "--all"]);
+    git(&author, &["commit", "-m", "Define tracked documents"]);
+    git(&author, &["push", &url, "main"]);
+    library(&first, &["connect", &url]);
+    library(&second, &["connect", &url]);
+
+    let first_profile = first.join(".hermes/profiles/research");
+    let second_profile = second.join(".hermes/profiles/work");
+    for path in [&first_profile, &second_profile] {
+        fs::create_dir_all(path).unwrap();
+        fs::write(path.join("config.yaml"), "model: local\n").unwrap();
+    }
+    let soul = "\n# Research\r\nUse primary sources.\r\n\r\n";
+    fs::write(first_profile.join("SOUL.md"), soul).unwrap();
+    fs::write(second.join(".hermes/SOUL.md"), "Unassigned default").unwrap();
+    let review = library(
+        &first,
+        &[
+            "document",
+            hermes,
+            "SOUL.md",
+            "--native-profile",
+            "research",
+            "--show",
+            "local",
+        ],
+    );
+    assert_eq!(review["content"], soul);
+    let approved = review["local_sha256"].as_str().unwrap();
+    assert_eq!(
+        library(
+            &first,
+            &[
+                "document",
+                hermes,
+                "SOUL.md",
+                "--native-profile",
+                "research",
+                "--publish-sha256",
+                approved
+            ]
+        )["status"],
+        "published"
+    );
+    library(&second, &["refresh"]);
+    let review = library(
+        &second,
+        &[
+            "document",
+            hermes,
+            "SOUL.md",
+            "--native-profile",
+            "work",
+            "--show",
+            "incoming",
+        ],
+    );
+    assert_eq!(review["content"], soul);
+    assert_eq!(review["incoming_sha256"], approved);
+    assert!(!second_profile.join("SOUL.md").exists());
+    let apply = [
+        "library",
+        "document",
+        hermes,
+        "SOUL.md",
+        "--native-profile",
+        "work",
+        "--apply-sha256",
+    ];
+    assert!(
+        !hk(&second)
+            .args(apply)
+            .arg("wrong")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let report = library(
+        &second,
+        &[
+            "document",
+            hermes,
+            "SOUL.md",
+            "--native-profile",
+            "work",
+            "--apply-sha256",
+            approved,
+        ],
+    );
+    assert_eq!(report["status"], "applied");
+    assert_eq!(
+        fs::read_to_string(second_profile.join("SOUL.md")).unwrap(),
+        soul
+    );
+    assert_eq!(
+        fs::read_to_string(second.join(".hermes/SOUL.md")).unwrap(),
+        "Unassigned default"
+    );
+
+    let opencode_root = second.join(".config/opencode");
+    fs::create_dir_all(&opencode_root).unwrap();
+    let review = library(
+        &second,
+        &[
+            "document",
+            opencode,
+            "agents/research.md",
+            "--show",
+            "incoming",
+        ],
+    );
+    assert_eq!(review["content"], agent_text);
+    let hash = review["incoming_sha256"].as_str().unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&second_profile, opencode_root.join("agents")).unwrap();
+        let attempted = hk(&second)
+            .args([
+                "library",
+                "document",
+                opencode,
+                "agents/research.md",
+                "--apply-sha256",
+                hash,
+            ])
+            .output()
+            .unwrap();
+        assert!(!attempted.status.success());
+        assert!(!second_profile.join("research.md").exists());
+        fs::remove_file(opencode_root.join("agents")).unwrap();
+    }
+    assert_eq!(
+        library(
+            &second,
+            &[
+                "document",
+                opencode,
+                "agents/research.md",
+                "--apply-sha256",
+                hash
+            ]
+        )["status"],
+        "applied"
+    );
+    assert_eq!(
+        fs::read_to_string(opencode_root.join("agents/research.md")).unwrap(),
+        agent_text
+    );
+
+    // Neither a remote withdrawal nor a concurrent edit may replace the native copy.
+    git(&author, &["pull", "--ff-only", &url, "main"]);
+    let remote_soul = author.join(format!("profiles/{hermes}/SOUL.md"));
+    fs::write(&remote_soul, "# New remote instructions\n").unwrap();
+    fs::write(second_profile.join("SOUL.md"), "# Local edit\n").unwrap();
+    git(&author, &["add", "--all"]);
+    git(&author, &["commit", "-m", "Change instructions"]);
+    git(&author, &["push", &url, "main"]);
+    library(&second, &["refresh"]);
+    assert_eq!(
+        library(
+            &second,
+            &["document", hermes, "SOUL.md", "--native-profile", "work"]
+        )["status"],
+        "conflict"
+    );
+    git(&author, &["rm", &format!("profiles/{hermes}/SOUL.md")]);
+    git(&author, &["commit", "-m", "Withdraw instructions"]);
+    git(&author, &["push", &url, "main"]);
+    library(&second, &["refresh"]);
+    assert_eq!(
+        library(
+            &second,
+            &["document", hermes, "SOUL.md", "--native-profile", "work"]
+        )["status"],
+        "withdrawn"
+    );
+    assert_eq!(
+        fs::read_to_string(second_profile.join("SOUL.md")).unwrap(),
+        "# Local edit\n"
+    );
 }
 
 #[test]

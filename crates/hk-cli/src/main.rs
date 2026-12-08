@@ -151,6 +151,21 @@ enum LibraryCommand {
     Status,
     /// Fetch and validate the latest library metadata
     Refresh,
+    /// Review or authorize a tracked Markdown instruction file or agent definition
+    Document {
+        profile: uuid::Uuid,
+        path: String,
+        #[arg(long, default_value = "default")]
+        root: String,
+        #[arg(long)]
+        native_profile: Option<String>,
+        #[arg(long, value_enum, conflicts_with_all = ["apply_sha256", "publish_sha256"])]
+        show: Option<DocumentSide>,
+        #[arg(long, conflicts_with = "publish_sha256")]
+        apply_sha256: Option<String>,
+        #[arg(long)]
+        publish_sha256: Option<String>,
+    },
     /// Export a single allowlisted Codex preference as native TOML
     ExportCodexPreference {
         #[arg(long, default_value = "default")]
@@ -180,6 +195,12 @@ enum LibraryCommand {
         #[arg(long, default_value_t = 30, requires = "watch")]
         poll_seconds: u64,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum DocumentSide {
+    Local,
+    Incoming,
 }
 
 fn main() -> Result<()> {
@@ -234,6 +255,39 @@ fn main() -> Result<()> {
             LibraryCommand::Connect { remote, branch } => library.connect(&remote, &branch)?,
             LibraryCommand::Status => library.status()?,
             LibraryCommand::Refresh => library.refresh()?,
+            LibraryCommand::Document {
+                profile,
+                path,
+                root,
+                native_profile,
+                show,
+                apply_sha256,
+                publish_sha256,
+            } => {
+                use hk_core::distributed::{DocumentAction, DocumentReview};
+                let action = match (show, apply_sha256.as_deref(), publish_sha256.as_deref()) {
+                    (_, Some(hash), _) => DocumentAction::Apply(hash),
+                    (_, _, Some(hash)) => DocumentAction::Publish(hash),
+                    (Some(DocumentSide::Local), _, _) => {
+                        DocumentAction::Review(DocumentReview::Local)
+                    }
+                    (Some(DocumentSide::Incoming), _, _) => {
+                        DocumentAction::Review(DocumentReview::Incoming)
+                    }
+                    _ => DocumentAction::Review(DocumentReview::Summary),
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&library.document(
+                        profile,
+                        &path,
+                        &root,
+                        native_profile.as_deref(),
+                        action,
+                    )?)?
+                );
+                return Ok(());
+            }
             LibraryCommand::ExportCodexPreference { root } => {
                 print!(
                     "{}",

@@ -2,12 +2,11 @@
 //! complete document stays on the machine, including comments and credentials.
 
 use super::library::{SyncPolicy, TrackedAsset};
+use super::native_file::{read_regular, replace, save_state};
 use super::{AssetIdentity, AssetKind, EnvironmentIdentity, Harness, Library, discover};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs;
-use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, TrySendError};
 use std::time::{Duration, Instant};
@@ -15,7 +14,6 @@ use toml_edit::{DocumentMut, Item, Value};
 use uuid::Uuid;
 
 const KEY: &str = "model_reasoning_effort";
-const MAX_NATIVE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,52 +138,8 @@ impl NativeConfig {
             Effort::read(&parse(&rendered)?)? == Some(incoming),
             "Could not render {KEY}"
         );
-        let parent = self.path.parent().context("Missing native config parent")?;
-        let mut pending = tempfile::NamedTempFile::new_in(parent)?;
-        pending.write_all(rendered.as_bytes())?;
-        if self.original.is_some() {
-            pending
-                .as_file()
-                .set_permissions(fs::symlink_metadata(&self.path)?.permissions())?;
-        }
-        pending.as_file().sync_all()?;
-        ensure!(
-            read_regular(&self.path)? == self.original,
-            "Native configuration changed during deployment; retry"
-        );
-        match self.original {
-            Some(_) => {
-                pending.persist(&self.path)?;
-            }
-            None => {
-                pending.persist_noclobber(&self.path)?;
-            }
-        }
-        Ok(())
+        replace(&self.path, self.original.as_deref(), &rendered)
     }
-}
-
-fn read_regular(path: &Path) -> Result<Option<String>> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    ensure!(
-        metadata.file_type().is_file(),
-        "Expected a regular file: {}",
-        path.display()
-    );
-    let mut contents = String::new();
-    fs::File::open(path)?
-        .take((MAX_NATIVE_BYTES + 1) as u64)
-        .read_to_string(&mut contents)
-        .context("Could not read the configuration as UTF-8")?;
-    ensure!(
-        contents.len() <= MAX_NATIVE_BYTES,
-        "Configuration is too large"
-    );
-    Ok(Some(contents))
 }
 
 fn parse(contents: &str) -> Result<DocumentMut> {
@@ -395,8 +349,12 @@ impl Library {
                     || (policy == SyncPolicy::Automatic && local.is_some())) =>
             {
                 let local = local.context("Publishing a deleted preference is unsupported")?;
-                report.revision =
-                    self.publish_asset(&report.revision, &report.asset_path, &render(local))?;
+                report.revision = self.publish_asset(
+                    &report.revision,
+                    &report.asset_path,
+                    &render(local),
+                    "Update tracked Codex reasoning effort",
+                )?;
                 report.status = PreferenceStatus::Published;
                 local
             }
@@ -409,10 +367,7 @@ impl Library {
             revision: report.revision.clone(),
             applied: accepted,
         };
-        let mut pending = tempfile::NamedTempFile::new_in(self.data_dir())?;
-        serde_json::to_writer_pretty(&mut pending, &deployment)?;
-        pending.as_file().sync_all()?;
-        pending.persist(state_path)?;
+        save_state(&state_path, &deployment)?;
         Ok(report)
     }
 }

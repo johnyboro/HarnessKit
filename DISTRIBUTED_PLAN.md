@@ -93,3 +93,17 @@ WantedBy=default.target
 ```
 
 Use the same account that owns the Codex config and can authenticate to the Git remote without a prompt. Add `--allow-publish` only for a node that should publish automatically. Containers can run the same foreground command without systemd. Stopping the watcher leaves the last native configuration in place.
+
+## Tracked native documents
+
+Profiles can declare exact native document paths in `documents` (for example `"documents": {"SOUL.md": null}`). A null policy inherits the profile or library policy. Supported paths are Hermes `SOUL.md`, Codex `AGENTS.md` and `AGENTS.override.md`, and OpenCode `AGENTS.md` and individual files in `agents/` or `agent/`. Repository blobs live at `profiles/<profile-uuid>/<native-relative-path>`, keeping their Markdown and front matter intact. Named Hermes profiles are selected locally using `--native-profile`; different local names can bind to the same shared profile.
+
+```sh
+hk library document <profile-uuid> SOUL.md --native-profile research --show local
+hk library document <profile-uuid> SOUL.md --native-profile research --publish-sha256 <local_sha256>
+hk library refresh
+hk library document <profile-uuid> SOUL.md --native-profile work --show incoming
+hk library document <profile-uuid> SOUL.md --native-profile work --apply-sha256 <incoming_sha256>
+```
+
+By default the command reports status and hashes without printing document contents. Review the full selected document before approving its digest. Free-form documents require this explicit local approval regardless of automatic policy: their contents can change behavior or contain private text. The publication check blocks recognizable literal credentials as an additional safeguard. Incoming agent documents must have valid YAML front matter with a description, and unresolved merge markers are rejected. Git removal withdraws the desired document without deleting the native copy; conflicts preserve both versions.

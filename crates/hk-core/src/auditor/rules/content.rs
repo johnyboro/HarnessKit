@@ -200,6 +200,21 @@ static SECRET_PREFIX_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ]
 });
 
+/// Supplemental check for syncable documents. Unlike the descriptive audit,
+/// publication does not exempt code fences, quotes, or example sections.
+pub(crate) fn contains_literal_secret(content: &str) -> bool {
+    content.lines().any(|line| {
+        (line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----"))
+            || line
+                .split(|c: char| c.is_whitespace() || "\"'`=,;:([{<".contains(c))
+                .any(|token| {
+                    SECRET_PREFIX_PATTERNS
+                        .iter()
+                        .any(|pattern| pattern.is_match(token))
+                })
+    })
+}
+
 impl AuditRule for PlaintextSecrets {
     fn id(&self) -> &str {
         "plaintext-secrets"

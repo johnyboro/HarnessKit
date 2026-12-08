@@ -12,6 +12,7 @@ mod test_support;
 pub use cli::{
     CliAggregateRisk, CliBinarySource, CliCredentialStorage, CliNetworkAccess, CliPermissionScope,
 };
+pub(crate) use content::contains_literal_secret;
 /// Scanner-only: dsh drops camelCase-invocation-key skills wholesale, so the
 /// scanner must not emit them for dsh. Same key vocabulary as the
 /// `skill-invocation-key-case` rule, asked as a yes/no question.

@@ -48,6 +48,9 @@ pub struct ProfileDefinition {
     pub assets: Vec<TrackedAsset>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub asset_policies: BTreeMap<TrackedAsset, SyncPolicy>,
+    /// Exact native relative paths; no globs or project paths.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub documents: BTreeMap<String, Option<SyncPolicy>>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -106,6 +109,10 @@ impl LibraryManifest {
                     .all(|asset| profile.assets.contains(asset)),
                 "Policy override for an untracked asset in profile {id}"
             );
+            for path in profile.documents.keys() {
+                super::documents::document_kind(profile.harness, path)
+                    .with_context(|| format!("Unsupported document in profile {id}"))?;
+            }
         }
         for (id, environment) in &self.environments {
             ensure!(
@@ -243,9 +250,24 @@ impl Library {
         read_blob(&self.checkout(), revision, path, MAX_MANIFEST_BYTES)
     }
 
+    pub(super) fn read_document(&self, revision: &str, path: &str) -> Result<Option<String>> {
+        let dir = self.checkout();
+        let entry = git::run(Some(&dir), &["ls-tree", revision, "--", path])?;
+        if entry.is_empty() {
+            return Ok(None);
+        }
+        read_blob(&dir, revision, path, MAX_MANIFEST_BYTES).map(Some)
+    }
+
     /// Publish one validated blob without checking out repository files or
     /// applying Git attribute filters.
-    pub(super) fn publish_asset(&self, parent: &str, path: &str, content: &str) -> Result<String> {
+    pub(super) fn publish_asset(
+        &self,
+        parent: &str,
+        path: &str,
+        content: &str,
+        message: &str,
+    ) -> Result<String> {
         use std::io::Write;
         let dir = self.checkout();
         let run = |args: &[&str]| git::run(Some(&dir), args);
@@ -268,15 +290,8 @@ impl Library {
             &format!("100644,{blob},{path}"),
         ])?;
         let tree = run(&["write-tree"])?;
-        let commit = run(&[
-            "commit-tree",
-            &tree,
-            "-p",
-            parent,
-            "-m",
-            "Update tracked Codex reasoning effort",
-        ])
-        .context("Could not create library commit; check your Git author configuration")?;
+        let commit = run(&["commit-tree", &tree, "-p", parent, "-m", message])
+            .context("Could not create library commit; check your Git author configuration")?;
         let hooks = format!("core.hooksPath={}/disabled-hooks", self.data_dir.display());
         // The commit is a direct child of parent. The explicit lease also
         // rejects a remote branch that was rewound or deleted since fetch.
@@ -350,5 +365,6 @@ fn read_blob(dir: &Path, revision: &str, path: &str, max_bytes: u64) -> Result<S
         size <= max_bytes,
         "Library file {path} exceeds {max_bytes} bytes"
     );
-    Ok(git::run(Some(dir), &["cat-file", "blob", &object])?)
+    String::from_utf8(git::run_bytes(Some(dir), &["cat-file", "blob", &object])?)
+        .with_context(|| format!("Library file {path} is not valid UTF-8"))
 }

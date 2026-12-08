@@ -1,9 +1,12 @@
 //! Profile-aware inventory and identities for the distributed library.
 
+mod documents;
 mod inventory;
 mod library;
+mod native_file;
 mod preferences;
 
+pub use documents::{DocumentAction, DocumentReport, DocumentReview};
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
 pub use library::{EnvironmentOverview, Library, LibrarySnapshot};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};

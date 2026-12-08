@@ -17,7 +17,17 @@ pub(crate) fn run(dir: Option<&Path>, args: &[&str]) -> Result<String, HkError> 
     run_within(TIMEOUT, dir, args)
 }
 
+pub(crate) fn run_bytes(dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, HkError> {
+    run_output(TIMEOUT, dir, args)
+}
+
 fn run_within(timeout: Duration, dir: Option<&Path>, args: &[&str]) -> Result<String, HkError> {
+    Ok(String::from_utf8_lossy(&run_output(timeout, dir, args)?)
+        .trim()
+        .to_string())
+}
+
+fn run_output(timeout: Duration, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, HkError> {
     // Output goes to files: pipes would have to be drained while waiting.
     let (mut stdout, mut stderr) = (tempfile::tempfile()?, tempfile::tempfile()?);
     let mut cmd = crate::command("git");
@@ -66,14 +76,15 @@ fn run_within(timeout: Duration, dir: Option<&Path>, args: &[&str]) -> Result<St
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    let read = |file: &mut std::fs::File| -> Result<String, HkError> {
+    let read = |file: &mut std::fs::File| -> Result<Vec<u8>, HkError> {
         let mut bytes = Vec::new();
         file.seek(SeekFrom::Start(0))?;
         file.read_to_end(&mut bytes)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(bytes)
     };
     if !status.success() {
         let stderr = read(&mut stderr)?;
+        let stderr = String::from_utf8_lossy(&stderr);
         let reason: Vec<&str> = stderr
             .lines()
             .filter(|line| !line.starts_with("Cloning into"))
@@ -84,7 +95,7 @@ fn run_within(timeout: Duration, dir: Option<&Path>, args: &[&str]) -> Result<St
             reason.join("\n").trim()
         )));
     }
-    Ok(read(&mut stdout)?.trim().to_string())
+    read(&mut stdout)
 }
 
 /// Whether git connects with plain `ssh` in `dir`: the user has not chosen a
