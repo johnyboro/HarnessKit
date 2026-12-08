@@ -151,6 +151,28 @@ enum LibraryCommand {
     Status,
     /// Fetch and validate the latest library metadata
     Refresh,
+    /// Bind an assigned library profile to a local root
+    Bind {
+        profile: uuid::Uuid,
+        #[arg(long, default_value = "default")]
+        root: String,
+        #[arg(long)]
+        native_profile: Option<String>,
+        /// Explicitly allow automatic publication for supported assets
+        #[arg(long)]
+        allow_publish: bool,
+    },
+    /// Show persistent local profile bindings
+    Bindings,
+    /// Remove a binding without modifying native files
+    Unbind { profile: uuid::Uuid },
+    /// Reconcile all locally bound profiles
+    Sync {
+        #[arg(long)]
+        watch: bool,
+        #[arg(long, default_value_t = 30, requires = "watch")]
+        poll_seconds: u64,
+    },
     /// Show recent Git changes to desired-state metadata
     AssignmentHistory,
     /// Show the desired-state diff for a full commit ID
@@ -285,6 +307,53 @@ fn main() -> Result<()> {
             LibraryCommand::Connect { remote, branch } => library.connect(&remote, &branch)?,
             LibraryCommand::Status => library.status()?,
             LibraryCommand::Refresh => library.refresh()?,
+            LibraryCommand::Bind {
+                profile,
+                root,
+                native_profile,
+                allow_publish,
+            } => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&library.bind(
+                        profile,
+                        &root,
+                        native_profile,
+                        allow_publish
+                    )?)?
+                );
+                return Ok(());
+            }
+            LibraryCommand::Bindings => {
+                println!("{}", serde_json::to_string_pretty(&library.bindings()?)?);
+                return Ok(());
+            }
+            LibraryCommand::Unbind { profile } => {
+                println!(
+                    "{}",
+                    serde_json::json!({"removed": library.unbind(profile)?})
+                );
+                return Ok(());
+            }
+            LibraryCommand::Sync {
+                watch,
+                poll_seconds,
+            } => {
+                if watch {
+                    library.watch(std::time::Duration::from_secs(poll_seconds), |report| {
+                        match report {
+                            Ok(report) => match serde_json::to_string(&report) {
+                                Ok(json) => println!("{json}"),
+                                Err(error) => eprintln!("Library sync: {error}"),
+                            },
+                            Err(error) => eprintln!("Library sync: {error:#}"),
+                        }
+                    })?;
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&library.reconcile()?)?);
+                }
+                return Ok(());
+            }
             LibraryCommand::AssignmentHistory => {
                 println!(
                     "{}",

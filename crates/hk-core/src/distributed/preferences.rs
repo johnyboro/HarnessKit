@@ -8,8 +8,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, TrySendError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use toml_edit::{DocumentMut, Item, Value};
 use uuid::Uuid;
 
@@ -85,6 +84,7 @@ pub enum PreferenceAction {
     Apply,
     Publish,
     Sync { authorize_automatic: bool },
+    Reconcile { authorize_automatic: bool },
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -160,58 +160,20 @@ impl Library {
         interval: Duration,
         mut report: impl FnMut(Result<PreferenceReport>),
     ) -> Result<()> {
-        use notify::{Event, RecursiveMode, Watcher};
-        ensure!(
-            interval >= Duration::from_secs(1),
-            "Poll interval must be at least one second"
-        );
-        let (sender, events) = mpsc::sync_channel(1);
-        let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
-            if event.is_ok_and(|event| {
-                !event.kind.is_access()
-                    && event.paths.iter().any(|path| path.ends_with("config.toml"))
-            }) {
-                match sender.try_send(()) {
-                    Ok(()) | Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {}
-                }
-            }
-        })
-        .ok();
-        let mut watched: Option<PathBuf> = None;
-        // Polling remains active without notifications or a discovered root.
-        loop {
-            let root = codex_root(selector).ok().flatten();
-            if root != watched {
-                if let Some(watcher) = &mut watcher {
-                    if let Some(old) = watched.take() {
-                        let _ = watcher.unwatch(&old);
-                    }
-                    if let Some(path) = root
-                        && watcher.watch(&path, RecursiveMode::NonRecursive).is_ok()
-                    {
-                        watched = Some(path);
-                    }
-                }
-            }
-            report(self.codex_preference(
-                profile,
-                selector,
-                PreferenceAction::Sync {
-                    authorize_automatic,
-                },
-            ));
-            let started = Instant::now();
-            match events.recv_timeout(interval) {
-                Ok(()) => {
-                    std::thread::sleep(Duration::from_millis(500));
-                    let _ = events.try_recv();
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    std::thread::sleep(interval.saturating_sub(started.elapsed()));
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-        }
+        super::bindings::watch_loop(
+            interval,
+            || Ok(codex_root(selector)?.into_iter().collect()),
+            |path| path.ends_with("config.toml"),
+            || {
+                report(self.codex_preference(
+                    profile,
+                    selector,
+                    PreferenceAction::Sync {
+                        authorize_automatic,
+                    },
+                ))
+            },
+        )
     }
 
     /// Export only the explicitly supported value, in native TOML. The caller
@@ -329,7 +291,9 @@ impl Library {
             PreferenceStatus::Conflict
         };
         let accepted = match action {
-            PreferenceAction::Apply | PreferenceAction::Sync { .. }
+            PreferenceAction::Apply
+            | PreferenceAction::Sync { .. }
+            | PreferenceAction::Reconcile { .. }
                 if matches!(
                     report.status,
                     PreferenceStatus::ReadyToApply | PreferenceStatus::Current
@@ -343,6 +307,9 @@ impl Library {
             }
             PreferenceAction::Publish
             | PreferenceAction::Sync {
+                authorize_automatic: true,
+            }
+            | PreferenceAction::Reconcile {
                 authorize_automatic: true,
             } if report.status == PreferenceStatus::LocalChange
                 && (action == PreferenceAction::Publish

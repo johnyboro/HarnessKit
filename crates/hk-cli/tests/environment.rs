@@ -192,15 +192,21 @@ fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
             .contains("\"medium\"")
     );
 
+    assert_eq!(
+        library(&first, &["sync"])["profiles"][0]["pending_binding"],
+        true
+    );
+    assert_eq!(
+        library(&first, &["bind", profile, "--allow-publish"])["allow_publish"],
+        true
+    );
+    assert_eq!(
+        library(&first, &["bindings"])[profile]["selector"]["harness"],
+        "codex"
+    );
     let mut watcher = WatcherProcess(
         hk(&first)
-            .args([
-                "library",
-                "sync-codex-preference",
-                profile,
-                "--watch",
-                "--allow-publish",
-            ])
+            .args(["library", "sync", "--watch"])
             .stdout(Stdio::piped())
             .spawn()
             .unwrap(),
@@ -218,7 +224,7 @@ fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
         }
     });
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(10)).unwrap()["status"],
+        events.recv_timeout(Duration::from_secs(10)).unwrap()["profiles"][0]["preference"]["Ok"]["status"],
         "current"
     );
     let replacement = first_config.with_extension("tmp");
@@ -233,7 +239,7 @@ fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
         let report = events
             .recv_timeout(Duration::from_secs(10).saturating_sub(start.elapsed()))
             .unwrap();
-        if report["status"] == "published" {
+        if report["profiles"][0]["preference"]["Ok"]["status"] == "published" {
             break;
         }
     }
@@ -245,6 +251,11 @@ fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
             .contains("\"high\"")
     );
     assert_eq!(library(&second, &sync)["status"], "applied");
+    assert_eq!(library(&first, &["unbind", profile])["removed"], true);
+    assert_eq!(
+        library(&first, &["sync"])["profiles"][0]["pending_binding"],
+        true
+    );
 
     git(&author, &["pull", "--ff-only", &url, "main"]);
     fs::write(&blob, "model_reasoning_effort = \"low\"\n").unwrap();
@@ -536,6 +547,17 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         library(&second, &["document", opencode, "mcp/reference.jsonc"])["status"],
         "current"
     );
+    library(&second, &["bind", hermes, "--native-profile", "work"]);
+    library(&second, &["bind", opencode]);
+    let node = library(&second, &["sync"]);
+    assert_eq!(node["profiles"].as_array().unwrap().len(), 2);
+    for profile in node["profiles"].as_array().unwrap() {
+        assert_eq!(profile["pending_binding"], false);
+        for document in profile["documents"].as_object().unwrap().values() {
+            assert_eq!(document["Ok"]["status"], "current");
+            assert!(document["Ok"].get("content").is_none());
+        }
+    }
 
     // Neither a remote withdrawal nor a concurrent edit may replace the native copy.
     git(&author, &["pull", "--ff-only", &url, "main"]);

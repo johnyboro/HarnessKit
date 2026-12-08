@@ -69,7 +69,7 @@ pub struct HermesAdapter {
     root: PathBuf,
 }
 
-fn valid_profile_name(name: &str) -> bool {
+pub(crate) fn valid_profile_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
     name.len() <= 64

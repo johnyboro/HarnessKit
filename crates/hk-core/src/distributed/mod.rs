@@ -1,5 +1,6 @@
 //! Profile-aware inventory and identities for the distributed library.
 
+mod bindings;
 mod documents;
 mod inventory;
 mod library;
@@ -8,6 +9,7 @@ mod opencode_mcp;
 mod preferences;
 mod skill_groups;
 
+pub use bindings::{Binding, Reconciliation};
 pub use documents::{DocumentAction, DocumentReport, DocumentRequest, DocumentReview};
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
 pub use library::{

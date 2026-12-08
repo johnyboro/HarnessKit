@@ -96,6 +96,8 @@ WantedBy=default.target
 
 Use the same account that owns the Codex config and can authenticate to the Git remote without a prompt. Add `--allow-publish` only for a node that should publish automatically. Containers can run the same foreground command without systemd. Stopping the watcher leaves the last native configuration in place.
 
+For multiple profiles, bind each one locally with `hk library bind <profile-uuid> --root <root-selector>`; use `--native-profile <name>` to address a named Hermes profile. `--allow-publish` records local authorization for automatic publication of the bounded Codex preference. Then run `hk library sync` once, or `hk library sync --watch` as the foreground service. The service fetches the shared library, reconciles bounded preferences, and reports document and skill changes for approval. Offline cycles report the fetch error and review the last accepted snapshot without publishing or applying a cached revision. `hk library bindings` lists local bindings; `unbind` leaves native assets untouched.
+
 ## Tracked native documents
 
 Profiles can declare exact native document paths in `documents` (for example `"documents": {"SOUL.md": null}`). A null policy inherits the profile or library policy. Supported paths are Hermes `SOUL.md`; Codex `AGENTS.md`, `AGENTS.override.md`, `agents/*.toml`, and standalone `hooks.json`; and OpenCode `AGENTS.md`, Markdown agents in `agents/` or `agent/`, and Markdown commands in `commands/` or `command/`. Repository blobs live at `profiles/<profile-uuid>/<native-relative-path>`, keeping their native formatting intact. Named Hermes profiles are selected locally using `--native-profile`; different local names can bind to the same shared profile.
