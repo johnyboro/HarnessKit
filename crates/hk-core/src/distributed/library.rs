@@ -23,6 +23,7 @@ pub struct EnvironmentOverview {
     pub local: Option<EnvironmentIdentity>,
     pub roots: Vec<DiscoveredRoot>,
     pub library: Option<LibrarySnapshot>,
+    pub bindings: BTreeMap<Uuid, super::Binding>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,6 +46,9 @@ pub struct LibraryEdit {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LibraryEditKind {
     EnrollLocal,
+    DefaultPolicy {
+        policy: SyncPolicy,
+    },
     SkillGroup {
         id: Option<Uuid>,
         name: String,
@@ -57,6 +61,8 @@ pub enum LibraryEditKind {
         policy: Option<SyncPolicy>,
         documents: BTreeSet<String>,
         reasoning_effort: bool,
+        document_policies: Option<BTreeMap<String, Option<SyncPolicy>>>,
+        asset_policies: Option<BTreeMap<TrackedAsset, SyncPolicy>>,
     },
 }
 
@@ -113,13 +119,23 @@ pub enum SyncPolicy {
     Untracked,
     Subscribe,
     #[default]
+    #[serde(alias = "manual_sync")]
     Manual,
+    #[serde(alias = "auto_sync")]
     Automatic,
 }
 
 impl SyncPolicy {
     fn is_manual(&self) -> bool {
         *self == Self::Manual
+    }
+
+    pub(super) fn can_publish(self) -> bool {
+        matches!(self, Self::Manual | Self::Automatic)
+    }
+
+    pub(super) fn publishes_automatically(self) -> bool {
+        self == Self::Automatic
     }
 }
 
@@ -334,6 +350,7 @@ impl Library {
             local: EnvironmentIdentity::load(&self.data_dir)?,
             roots: discover_at(home)?,
             library,
+            bindings: self.bindings()?,
         })
     }
 
@@ -387,6 +404,12 @@ impl Library {
                             return Ok(false);
                         }
                     }
+                    LibraryEditKind::DefaultPolicy { policy } => {
+                        if manifest.default_policy == policy {
+                            return Ok(false);
+                        }
+                        manifest.default_policy = policy;
+                    }
                     LibraryEditKind::SkillGroup { id, name, members } => {
                         let group = SkillGroup {
                             name: name.trim().to_owned(),
@@ -411,6 +434,8 @@ impl Library {
                         policy,
                         documents,
                         reasoning_effort,
+                        document_policies,
+                        asset_policies,
                     } => {
                         if name.trim().is_empty() {
                             return Err(HkError::Validation("Profile name cannot be empty".into()));
@@ -443,10 +468,38 @@ impl Library {
                             Vec::new()
                         };
                         let id = id.unwrap_or_else(Uuid::new_v4);
+                        let asset_policies = asset_policies.unwrap_or_else(|| {
+                            current
+                                .asset_policies
+                                .iter()
+                                .filter(|(asset, _)| assets.contains(asset))
+                                .map(|(asset, policy)| (*asset, *policy))
+                                .collect()
+                        });
+                        if document_policies.as_ref().is_some_and(|policies| {
+                            policies.keys().any(|path| !documents.contains(path))
+                        }) {
+                            return Err(HkError::Validation(
+                                "Policy override for an untracked document".into(),
+                            ));
+                        }
+                        let documents: BTreeMap<_, _> = documents
+                            .into_iter()
+                            .map(|path| {
+                                let policy = document_policies
+                                    .as_ref()
+                                    .and_then(|values| values.get(&path))
+                                    .or_else(|| current.documents.get(&path))
+                                    .copied()
+                                    .flatten();
+                                (path, policy)
+                            })
+                            .collect();
                         if current.name == name
                             && current.policy == policy
                             && current.assets == assets
-                            && current.documents.keys().eq(documents.iter())
+                            && current.asset_policies == asset_policies
+                            && current.documents == documents
                         {
                             manifest.profiles.insert(id, current);
                             return Ok(false);
@@ -454,13 +507,8 @@ impl Library {
                         current.name = name;
                         current.policy = policy;
                         current.assets = assets;
-                        current
-                            .asset_policies
-                            .retain(|asset, _| current.assets.contains(asset));
-                        current.documents.retain(|path, _| documents.contains(path));
-                        for path in documents {
-                            current.documents.entry(path).or_insert(None);
-                        }
+                        current.asset_policies = asset_policies;
+                        current.documents = documents;
                         manifest.profiles.insert(id, current);
                     }
                 }

@@ -4,11 +4,12 @@ import { transport } from "@/lib/transport";
 
 type Member = { repository: string; path: string };
 type Group = { name: string; members?: Member[] };
-type Profile = {
+export type Profile = {
   name: string;
   harness: string;
   policy?: string;
   assets?: string[];
+  asset_policies?: Record<string, string>;
   documents?: Record<string, string | null>;
 };
 
@@ -21,6 +22,7 @@ export type LibrarySnapshot = {
       { name: string; profiles: string[]; skills?: { groups?: string[] } }
     >;
     skill_groups?: Record<string, Group>;
+    default_policy?: string;
   };
 };
 
@@ -36,6 +38,34 @@ export type LocalRoot = {
 
 const field = "min-w-0 rounded-lg border border-border bg-background px-2 py-1";
 const button = "rounded-lg border border-border px-3 py-1.5 hover:bg-muted";
+
+function ModeSelect({
+  name,
+  label,
+  value,
+  inherit = true,
+}: {
+  name: string;
+  label: string;
+  value?: string | null;
+  inherit?: boolean;
+}) {
+  const { t } = useTranslation("environments");
+  return (
+    <select
+      className={field}
+      name={name}
+      aria-label={label}
+      defaultValue={value ?? (inherit ? "" : "manual")}
+    >
+      {inherit && <option value="">{t("inheritMode")}</option>}
+      <option value="untracked">{t("modeUntracked")}</option>
+      <option value="subscribe">{t("modeSubscribe")}</option>
+      <option value="manual">{t("modeManual")}</option>
+      <option value="automatic">{t("modeAutomatic")}</option>
+    </select>
+  );
+}
 
 export function LibraryEditor({
   library,
@@ -100,20 +130,23 @@ export function LibraryEditor({
           >
             <option value="profile">{t("profile")}</option>
             <option value="skill_group">{t("skillGroup")}</option>
+            <option value="default_policy">{t("libraryMode")}</option>
           </select>
-          <select
-            className={field}
-            aria-label={t("libraryItem")}
-            value={id}
-            onChange={(event) => setId(event.target.value)}
-          >
-            <option value="">{t("newItem")}</option>
-            {Object.entries(options).map(([id, entry]) => (
-              <option key={id} value={id}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
+          {kind !== "default_policy" && (
+            <select
+              className={field}
+              aria-label={t("libraryItem")}
+              value={id}
+              onChange={(event) => setId(event.target.value)}
+            >
+              <option value="">{t("newItem")}</option>
+              {Object.entries(options).map(([id, entry]) => (
+                <option key={id} value={id}>
+                  {entry.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         {kind === "profile" ? (
           <ProfileEditor
@@ -123,8 +156,30 @@ export function LibraryEditor({
             roots={roots}
             save={save}
           />
-        ) : (
+        ) : kind === "skill_group" ? (
           <GroupEditor key={id} id={id} group={groups[id]} save={save} />
+        ) : (
+          <form
+            className="flex flex-wrap gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const values = new FormData(event.currentTarget);
+              void save({
+                kind: "default_policy",
+                policy: values.get("policy"),
+              });
+            }}
+          >
+            <ModeSelect
+              name="policy"
+              label={t("libraryMode")}
+              value={library.manifest.default_policy}
+              inherit={false}
+            />
+            <button type="submit" className={button}>
+              {t("publishLibraryItem")}
+            </button>
+          </form>
         )}
       </fieldset>
       {error && <p role="alert">{error}</p>}
@@ -164,6 +219,8 @@ function ProfileEditor({
         const extra = String(values.get("extra")).trim();
         const documents = values.getAll("document").map(String);
         if (extra) documents.push(extra);
+        const effort = harness === "codex" && values.has("effort");
+        const effortMode = values.get("effortMode");
         save({
           kind: "profile",
           id: id || null,
@@ -171,7 +228,12 @@ function ProfileEditor({
           harness,
           policy: values.get("policy") || null,
           documents,
-          reasoning_effort: harness === "codex" && values.has("effort"),
+          reasoning_effort: effort,
+          document_policies: Object.fromEntries(
+            documents.map((path) => [path, values.get(`mode:${path}`) || null]),
+          ),
+          asset_policies:
+            effort && effortMode ? { codex_reasoning_effort: effortMode } : {},
         });
       }}
     >
@@ -199,37 +261,51 @@ function ProfileEditor({
       </label>
       <label className="flex flex-col gap-1">
         {t("profilePolicy")}
-        <select
-          className={field}
+        <ModeSelect
           name="policy"
-          defaultValue={profile?.policy ?? ""}
-        >
-          <option value="">{t("inheritPolicy")}</option>
-          {["untracked", "subscribe", "manual", "automatic"].map((policy) => (
-            <option key={policy}>{policy}</option>
-          ))}
-        </select>
+          label={t("profilePolicy")}
+          value={profile?.policy}
+        />
       </label>
       {harness === "codex" && (
-        <label className="flex gap-2">
-          <input
-            type="checkbox"
-            name="effort"
-            defaultChecked={profile?.assets?.includes("codex_reasoning_effort")}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="flex gap-2">
+            <input
+              type="checkbox"
+              name="effort"
+              defaultChecked={profile?.assets?.includes(
+                "codex_reasoning_effort",
+              )}
+            />
+            {t("reasoningEffort")}
+          </label>
+          <ModeSelect
+            name="effortMode"
+            label={t("assetMode", { path: t("reasoningEffort") })}
+            value={profile?.asset_policies?.codex_reasoning_effort}
           />
-          {t("reasoningEffort")}
-        </label>
+        </div>
       )}
       {candidates.map((path) => (
-        <label key={`${harness}:${path}`} className="flex gap-2">
-          <input
-            type="checkbox"
-            name="document"
-            value={path}
-            defaultChecked={path in (profile?.documents ?? {})}
+        <div
+          key={`${harness}:${path}`}
+          className="flex flex-wrap items-center justify-between gap-2"
+        >
+          <label className="flex gap-2">
+            <input
+              type="checkbox"
+              name="document"
+              value={path}
+              defaultChecked={path in (profile?.documents ?? {})}
+            />
+            <code>{path}</code>
+          </label>
+          <ModeSelect
+            name={`mode:${path}`}
+            label={t("assetMode", { path })}
+            value={profile?.documents?.[path]}
           />
-          <code>{path}</code>
-        </label>
+        </div>
       ))}
       <label className="flex flex-col gap-1">
         {t("additionalPath")}

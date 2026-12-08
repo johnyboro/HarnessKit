@@ -3,8 +3,9 @@ use axum::extract::State;
 use axum::http::header;
 use hk_core::HkError;
 use hk_core::distributed::{
-    DocumentReport, DocumentRequest, EnvironmentAssignments, EnvironmentOverview, Library,
-    LibraryDiff, LibraryEdit, LibraryHistoryEntry, LibrarySnapshot,
+    Binding, BindingRequest, DocumentReport, DocumentRequest, EnvironmentAssignments,
+    EnvironmentOverview, Library, LibraryDiff, LibraryEdit, LibraryHistoryEntry, LibrarySnapshot,
+    Reconciliation,
 };
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +58,37 @@ pub async fn edit_library(
         ));
     }
     blocking(move || Library::new(state.home.join(".harnesskit")).edit(edit)).await
+}
+
+pub async fn bind_library_profile(
+    State(state): State<WebState>,
+    Json(binding): Json<BindingRequest>,
+) -> Result<Json<Binding>, ApiError> {
+    if state.token.is_none() {
+        return Err(ApiError::forbidden(
+            "Local trust changes require web token authentication",
+        ));
+    }
+    blocking(move || {
+        Library::new(state.home.join(".harnesskit"))
+            .bind(binding)
+            .map_err(|error| HkError::Validation(error.to_string()))
+    })
+    .await
+}
+
+pub async fn sync_library(State(state): State<WebState>) -> Result<Json<Reconciliation>, ApiError> {
+    if state.token.is_none() {
+        return Err(ApiError::forbidden(
+            "Library sync requires web token authentication",
+        ));
+    }
+    blocking(move || {
+        Library::new(state.home.join(".harnesskit"))
+            .reconcile()
+            .map_err(|error| HkError::Internal(error.to_string()))
+    })
+    .await
 }
 
 pub async fn review_library_document(

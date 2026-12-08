@@ -83,8 +83,8 @@ pub enum PreferenceAction {
     Review,
     Apply,
     Publish,
-    Sync { authorize_automatic: bool },
-    Reconcile { authorize_automatic: bool },
+    Sync,
+    Reconcile,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -156,7 +156,6 @@ impl Library {
         &self,
         profile: Uuid,
         selector: &str,
-        authorize_automatic: bool,
         interval: Duration,
         mut report: impl FnMut(Result<PreferenceReport>),
     ) -> Result<()> {
@@ -164,15 +163,7 @@ impl Library {
             interval,
             || Ok(codex_root(selector)?.into_iter().collect()),
             |path| path.ends_with("config.toml"),
-            || {
-                report(self.codex_preference(
-                    profile,
-                    selector,
-                    PreferenceAction::Sync {
-                        authorize_automatic,
-                    },
-                ))
-            },
+            || report(self.codex_preference(profile, selector, PreferenceAction::Sync)),
         )
     }
 
@@ -193,10 +184,7 @@ impl Library {
         action: PreferenceAction,
     ) -> Result<PreferenceReport> {
         let _lock = self.lock()?;
-        let snapshot = if matches!(
-            action,
-            PreferenceAction::Publish | PreferenceAction::Sync { .. }
-        ) {
+        let snapshot = if matches!(action, PreferenceAction::Publish | PreferenceAction::Sync) {
             self.refresh_locked()?
         } else {
             self.status()?
@@ -246,7 +234,7 @@ impl Library {
             return Ok(report);
         }
         ensure!(
-            action != PreferenceAction::Publish || policy != SyncPolicy::Subscribe,
+            action != PreferenceAction::Publish || policy.can_publish(),
             "Subscribe policy does not allow publication"
         );
         let document = parse(&self.read_asset(&report.revision, &report.asset_path)?)?;
@@ -291,9 +279,7 @@ impl Library {
             PreferenceStatus::Conflict
         };
         let accepted = match action {
-            PreferenceAction::Apply
-            | PreferenceAction::Sync { .. }
-            | PreferenceAction::Reconcile { .. }
+            PreferenceAction::Apply | PreferenceAction::Sync | PreferenceAction::Reconcile
                 if matches!(
                     report.status,
                     PreferenceStatus::ReadyToApply | PreferenceStatus::Current
@@ -305,15 +291,10 @@ impl Library {
                 }
                 incoming
             }
-            PreferenceAction::Publish
-            | PreferenceAction::Sync {
-                authorize_automatic: true,
-            }
-            | PreferenceAction::Reconcile {
-                authorize_automatic: true,
-            } if report.status == PreferenceStatus::LocalChange
-                && (action == PreferenceAction::Publish
-                    || (policy == SyncPolicy::Automatic && local.is_some())) =>
+            PreferenceAction::Publish | PreferenceAction::Sync | PreferenceAction::Reconcile
+                if report.status == PreferenceStatus::LocalChange
+                    && (action == PreferenceAction::Publish
+                        || (policy.publishes_automatically() && local.is_some())) =>
             {
                 let local = local.context("Publishing a deleted preference is unsupported")?;
                 report.revision = self.publish_asset(

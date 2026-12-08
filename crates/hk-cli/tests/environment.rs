@@ -182,9 +182,7 @@ fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
     publish(&desired);
     fs::write(&second_config, deployed.replace("\"high\"", "\"medium\"")).unwrap();
     let sync = ["sync-codex-preference", profile];
-    let sync_with_publish = ["sync-codex-preference", profile, "--allow-publish"];
-    assert_eq!(library(&second, &sync)["status"], "local_change");
-    assert_eq!(library(&second, &sync_with_publish)["status"], "published");
+    assert_eq!(library(&second, &sync)["status"], "published");
     assert_eq!(library(&first, &sync)["status"], "applied");
     assert!(
         fs::read_to_string(&first_config)
@@ -196,10 +194,7 @@ fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
         library(&first, &["sync"])["profiles"][0]["pending_binding"],
         true
     );
-    assert_eq!(
-        library(&first, &["bind", profile, "--allow-publish"])["allow_publish"],
-        true
-    );
+    library(&first, &["bind", profile]);
     assert_eq!(
         library(&first, &["bindings"])[profile]["selector"]["harness"],
         "codex"
@@ -661,6 +656,148 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
 }
 
 #[test]
+fn document_sync_modes_control_publication_and_safe_downloads() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo.git");
+    let author = fixture.path().join("author");
+    let home = fixture.path().join("node");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir(&author).unwrap();
+    git(&repo, &["init", "--bare", "--initial-branch=main"]);
+    git(&author, &["init", "--initial-branch=main"]);
+    let url = format!("file://{}", repo.display());
+    let identity = environment(&home, &["init", "Node"]);
+    let profile = "36e9a00c-e15a-46c6-87de-c1641880544c";
+    let mut desired = json!({
+        "version": 1,
+        "id": "fd4471cc-9945-45da-8a8e-550cc8ba79d8",
+        "default_policy": "auto_sync",
+        "profiles": { (profile): { "harness": "codex", "name": "Research",
+            "policy": "manual_sync", "documents": {"AGENTS.md": "untracked", "hooks.json": null}
+        } },
+        "environments": { (identity["id"].as_str().unwrap()): {"name": "Node", "profiles": [profile]} }
+    });
+    let blob = author.join(format!("profiles/{profile}/AGENTS.md"));
+    let hook_blob = blob.with_file_name("hooks.json");
+    fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    let first_hook =
+        r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"echo first"}]}]}}"#;
+    let second_hook = first_hook.replace("first", "second");
+    fs::write(&hook_blob, first_hook).unwrap();
+    let push = |desired: &Value, text: &str| {
+        fs::write(author.join("harnesskit.json"), desired.to_string()).unwrap();
+        fs::write(&blob, text).unwrap();
+        git(&author, &["add", "--all"]);
+        git(&author, &["commit", "-m", "Update fixture"]);
+        git(&author, &["push", &url, "main"]);
+    };
+    let selected = |report: &Value, path: &str| {
+        report["profiles"][0]["documents"][path]["Ok"]["status"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let instructions = home.join(".codex/AGENTS.md");
+    let hooks = instructions.with_file_name("hooks.json");
+    fs::create_dir_all(instructions.parent().unwrap()).unwrap();
+    fs::write(&instructions, "# Untouched\n").unwrap();
+    push(&desired, "<<<<<<< HEAD\n"); // Untracked assets are not even parsed.
+    library(&home, &["connect", &url]);
+    library(&home, &["bind", profile]);
+    let report = library(&home, &["sync"]);
+    assert_eq!(selected(&report, "AGENTS.md"), "untracked");
+    assert_eq!(selected(&report, "hooks.json"), "needs_trust");
+    assert_eq!(fs::read_to_string(&instructions).unwrap(), "# Untouched\n");
+    assert!(!hooks.exists());
+
+    fs::remove_file(&instructions).unwrap();
+    desired["profiles"][profile]["documents"]["AGENTS.md"] = json!("subscribe");
+    push(&desired, "# Shared\n");
+    assert_eq!(selected(&library(&home, &["sync"]), "AGENTS.md"), "applied");
+    fs::write(&instructions, "# Local edit\n").unwrap();
+    let subscribed = library(&home, &["sync"]);
+    assert_eq!(selected(&subscribed, "AGENTS.md"), "local_change");
+    let hash = subscribed["profiles"][0]["documents"]["AGENTS.md"]["Ok"]["local_sha256"]
+        .as_str()
+        .unwrap();
+    assert!(
+        !hk(&home)
+            .args([
+                "library",
+                "document",
+                profile,
+                "AGENTS.md",
+                "--publish-sha256",
+                hash
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    desired["profiles"][profile]["documents"]["AGENTS.md"] = Value::Null;
+    push(&desired, "# Shared\n");
+    let manual = library(&home, &["sync"]);
+    assert_eq!(selected(&manual, "AGENTS.md"), "local_change");
+    assert_eq!(
+        manual["profiles"][0]["documents"]["AGENTS.md"]["Ok"]["policy"],
+        "manual"
+    );
+    assert_eq!(
+        library(
+            &home,
+            &["document", profile, "AGENTS.md", "--publish-sha256", hash]
+        )["status"],
+        "published"
+    );
+
+    git(&author, &["pull", "--ff-only", &url, "main"]);
+    desired["profiles"][profile]["documents"]["AGENTS.md"] = json!("auto_sync");
+    push(&desired, "# Local edit\n");
+    fs::write(&instructions, "# Automatic edit\n").unwrap();
+    let untrusted = library(&home, &["sync"]);
+    assert_eq!(selected(&untrusted, "AGENTS.md"), "local_change");
+    assert_eq!(
+        untrusted["profiles"][0]["documents"]["AGENTS.md"]["Ok"]["automatic_publication_needs_trust"],
+        true
+    );
+    library(&home, &["bind", profile, "--trust-document", "AGENTS.md"]);
+    assert_eq!(
+        selected(&library(&home, &["sync"]), "AGENTS.md"),
+        "local_change"
+    );
+    library(
+        &home,
+        &[
+            "bind",
+            profile,
+            "--allow-document-publish",
+            "AGENTS.md",
+            "--trust-document",
+            "hooks.json",
+        ],
+    );
+    let automatic = library(&home, &["sync"]);
+    assert_eq!(selected(&automatic, "AGENTS.md"), "published");
+    assert_eq!(selected(&automatic, "hooks.json"), "applied");
+    assert_eq!(fs::read_to_string(&hooks).unwrap(), first_hook);
+
+    git(&author, &["pull", "--ff-only", &url, "main"]);
+    fs::write(&hook_blob, &second_hook).unwrap();
+    push(&desired, "# Remote edit\n");
+    fs::write(&instructions, "# Divergent edit\n").unwrap();
+    let diverged = library(&home, &["sync"]);
+    assert_eq!(selected(&diverged, "AGENTS.md"), "conflict");
+    assert_eq!(selected(&diverged, "hooks.json"), "applied");
+    assert_eq!(
+        fs::read_to_string(&instructions).unwrap(),
+        "# Divergent edit\n"
+    );
+    assert_eq!(fs::read_to_string(&hooks).unwrap(), second_hook);
+}
+
+#[test]
 fn persistent_skill_groups_reconcile_membership_without_overwriting_local_skills() {
     let fixture = tempfile::tempdir().unwrap();
     let sources = fixture.path().join("skills");
@@ -780,6 +917,39 @@ fn persistent_skill_groups_reconcile_membership_without_overwriting_local_skills
     assert_eq!(
         fs::read_to_string(occupied.join("SKILL.md")).unwrap(),
         "# My unmanaged skill\n"
+    );
+    library(
+        &home,
+        &[
+            "bind",
+            profile,
+            "--trust-skill",
+            &format!("{origin}#{second}"),
+        ],
+    );
+    let conflict = library(&home, &["sync"]);
+    assert_eq!(
+        conflict["profiles"][0]["skills"]["Ok"]["items"][0]["status"],
+        "destination_conflict"
+    );
+    fs::remove_file(occupied.join("SKILL.md")).unwrap();
+    fs::remove_dir(&occupied).unwrap();
+    let automatic = library(&home, &["sync"]);
+    assert_eq!(
+        automatic["profiles"][0]["skills"]["Ok"]["items"][0]["status"],
+        "installed"
+    );
+    assert_eq!(
+        fs::read_to_string(occupied.join("SKILL.md")).unwrap(),
+        second_text
+    );
+    desired["profiles"][profile]["policy"] = json!("untracked");
+    commit(&desired);
+    let ignored = library(&home, &["sync"]);
+    assert_eq!(ignored["profiles"][0]["skills"]["Ok"]["items"], json!([]));
+    assert_eq!(
+        fs::read_to_string(occupied.join("SKILL.md")).unwrap(),
+        second_text
     );
     assert_eq!(
         fs::read_to_string(sources.join(first).join("SKILL.md")).unwrap(),

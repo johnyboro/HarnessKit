@@ -4,7 +4,8 @@ use super::library::TrackedAsset;
 use super::native_file::{read_regular, save_state};
 use super::{
     DocumentAction, DocumentReport, DocumentReview, EnvironmentIdentity, Harness, Library,
-    PreferenceAction, PreferenceReport, RootSelector, SkillAction, SkillGroupPlan, discover,
+    PreferenceAction, PreferenceReport, RootSelector, SkillAction, SkillGroupPlan, SkillReference,
+    discover,
 };
 use anyhow::{Context, Result, ensure};
 use notify::{Event, RecursiveMode, Watcher};
@@ -21,7 +22,28 @@ pub struct Binding {
     pub library: Uuid,
     pub profile: Uuid,
     pub selector: RootSelector,
-    pub allow_publish: bool,
+    #[serde(default, rename = "allow_publish", skip_serializing)]
+    _previous_allow_publish: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub trusted_documents: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub publish_documents: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub trusted_skills: BTreeSet<SkillReference>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BindingRequest {
+    pub profile: Uuid,
+    pub root: String,
+    pub native_profile: Option<String>,
+    #[serde(default)]
+    pub trusted_documents: BTreeSet<String>,
+    #[serde(default)]
+    pub publish_documents: BTreeSet<String>,
+    #[serde(default)]
+    pub trusted_skills: BTreeSet<SkillReference>,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,13 +78,15 @@ impl Library {
         }
     }
 
-    pub fn bind(
-        &self,
-        profile: Uuid,
-        root: &str,
-        native_profile: Option<String>,
-        allow_publish: bool,
-    ) -> Result<Binding> {
+    pub fn bind(&self, request: BindingRequest) -> Result<Binding> {
+        let BindingRequest {
+            profile,
+            root,
+            native_profile,
+            trusted_documents,
+            publish_documents,
+            trusted_skills,
+        } = request;
         let _lock = self.lock()?;
         let snapshot = self.status()?;
         let identity = EnvironmentIdentity::load(self.data_dir())?
@@ -74,7 +98,8 @@ impl Library {
                 .is_some_and(|desired| desired.profiles.contains(&profile)),
             "Profile is not assigned to this environment"
         );
-        let harness = snapshot.manifest.profiles[&profile].harness;
+        let definition = &snapshot.manifest.profiles[&profile];
+        let harness = definition.harness;
         let override_root = match harness {
             Harness::Codex => "codex_home",
             Harness::Opencode => "opencode_config_dir",
@@ -85,9 +110,15 @@ impl Library {
             "Unknown root selector for this harness"
         );
         ensure!(
-            !allow_publish || harness == Harness::Codex,
-            "Automatic publication currently supports only the bounded Codex preference"
+            trusted_documents
+                .iter()
+                .chain(&publish_documents)
+                .all(|path| definition.documents.contains_key(path)),
+            "Only documents already tracked by this profile can be trusted"
         );
+        for skill in &trusted_skills {
+            skill.validate()?;
+        }
         let native_profile = match harness {
             Harness::Hermes => {
                 let name = native_profile.unwrap_or_else(|| "default".to_owned());
@@ -110,10 +141,13 @@ impl Library {
             profile,
             selector: RootSelector {
                 harness,
-                root: root.to_owned(),
+                root,
                 native_profile,
             },
-            allow_publish,
+            _previous_allow_publish: false,
+            trusted_documents,
+            publish_documents,
+            trusted_skills,
         };
         let mut bindings = self.bindings()?;
         ensure!(
@@ -178,9 +212,7 @@ impl Library {
                     let action = if fetch_error.is_some() {
                         PreferenceAction::Review
                     } else {
-                        PreferenceAction::Reconcile {
-                            authorize_automatic: binding.allow_publish,
-                        }
+                        PreferenceAction::Reconcile
                     };
                     profile.preference = Some(
                         self.codex_preference(id, &selector.root, action)
@@ -188,20 +220,27 @@ impl Library {
                     );
                 }
                 for path in definition.documents.keys() {
+                    let action = if fetch_error.is_some() {
+                        DocumentAction::Review(DocumentReview::Summary)
+                    } else {
+                        DocumentAction::Reconcile {
+                            trusted_download: binding.trusted_documents.contains(path),
+                            trusted_publish: binding.publish_documents.contains(path),
+                        }
+                    };
                     let result = self
-                        .document(
-                            id,
-                            path,
-                            &selector.root,
-                            native_profile,
-                            DocumentAction::Review(DocumentReview::Summary),
-                        )
+                        .document(id, path, &selector.root, native_profile, action)
                         .map_err(|error| error.to_string());
                     profile.documents.insert(path.clone(), result);
                 }
                 if !definition.skills.is_empty() || !environment.skills.is_empty() {
+                    let action = if fetch_error.is_some() {
+                        SkillAction::Plan
+                    } else {
+                        SkillAction::Reconcile(&binding.trusted_skills)
+                    };
                     profile.skills = Some(
-                        self.skill_groups(id, &selector.root, native_profile, SkillAction::Plan)
+                        self.skill_groups(id, &selector.root, native_profile, action)
                             .map_err(|error| error.to_string()),
                     );
                 }

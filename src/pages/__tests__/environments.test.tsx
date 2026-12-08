@@ -6,6 +6,113 @@ import EnvironmentsPage from "../environments";
 vi.mock("@/lib/transport", () => ({ transport: vi.fn() }));
 
 describe("environment overview", () => {
+  it("publishes per-document modes separately from the profile mode", async () => {
+    const manifest = {
+      profiles: {
+        research: {
+          name: "Research",
+          harness: "hermes",
+          documents: { "SOUL.md": null },
+        },
+      },
+      environments: {},
+    };
+    vi.mocked(transport)
+      .mockResolvedValueOnce({
+        local: null,
+        roots: [],
+        library: { revision: "initial", manifest },
+      })
+      .mockResolvedValueOnce({ revision: "new", manifest });
+    render(<EnvironmentsPage />);
+    fireEvent.click(
+      await screen.findByText("Manage library", { selector: "summary" }),
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: "Library item" }), {
+      target: { value: "research" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Profile policy" }), {
+      target: { value: "manual" },
+    });
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Sync mode for SOUL.md" }),
+      { target: { value: "subscribe" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Publish to Git" }));
+    await waitFor(() => {
+      expect(transport).toHaveBeenLastCalledWith("edit_library", {
+        edit: {
+          expected_revision: "initial",
+          change: expect.objectContaining({
+            kind: "profile",
+            policy: "manual",
+            document_policies: { "SOUL.md": "subscribe" },
+          }),
+        },
+      });
+    });
+  });
+
+  it("stores download trust locally without also authorizing publication", async () => {
+    vi.mocked(transport)
+      .mockResolvedValueOnce({
+        local: { id: "local", name: "Desktop" },
+        roots: [
+          {
+            selector: {
+              harness: "codex",
+              root: "default",
+              native_profile: null,
+            },
+            path: "/fixture/codex",
+            assets: [],
+          },
+        ],
+        library: {
+          revision: "initial",
+          manifest: {
+            profiles: {
+              research: {
+                name: "Research",
+                harness: "codex",
+                documents: { "hooks.json": null },
+              },
+            },
+            environments: {
+              local: { name: "Desktop", profiles: ["research"] },
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        profile: "research",
+        selector: { harness: "codex", root: "default", native_profile: null },
+        trusted_documents: ["hooks.json"],
+      });
+    render(<EnvironmentsPage />);
+    fireEvent.click(
+      await screen.findByText("Local sync and trust", { selector: "summary" }),
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Trust automatic deployment for this path",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save local binding" }));
+    await waitFor(() => {
+      expect(transport).toHaveBeenLastCalledWith("bind_library_profile", {
+        binding: {
+          profile: "research",
+          root: "default",
+          native_profile: null,
+          trusted_documents: ["hooks.json"],
+          publish_documents: [],
+          trusted_skills: [],
+        },
+      });
+    });
+  });
+
   it("creates a skill group with exact followed repository paths", async () => {
     const manifest = { profiles: {}, environments: {} };
     vi.mocked(transport)

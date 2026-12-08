@@ -1,5 +1,5 @@
 //! Whole-document sync for explicitly selected native configuration assets.
-//! Free-form content always requires a local, byte-specific approval.
+//! Free-form publication and sensitive deployment require local authorization.
 
 use super::library::SyncPolicy;
 use super::native_file::{read_regular, replace, save_state, validate_portable_slug};
@@ -163,6 +163,7 @@ pub enum DocumentStatus {
     MissingDocument,
     Current,
     ReadyToApply,
+    NeedsTrust,
     LocalChange,
     Conflict,
     Withdrawn,
@@ -174,6 +175,10 @@ pub enum DocumentAction<'a> {
     Review(DocumentReview),
     Apply(&'a str),
     Publish(&'a str),
+    Reconcile {
+        trusted_download: bool,
+        trusted_publish: bool,
+    },
 }
 
 pub enum DocumentReview {
@@ -212,6 +217,8 @@ pub struct DocumentReport {
     pub base_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_publication_needs_trust: bool,
     policy: SyncPolicy,
 }
 
@@ -324,13 +331,14 @@ impl Library {
             incoming_sha256: None,
             base_sha256: None,
             content: None,
+            automatic_publication_needs_trust: false,
             policy,
         };
         if policy == SyncPolicy::Untracked {
             return Ok(report);
         }
         ensure!(
-            !matches!(action, DocumentAction::Publish(_)) || policy != SyncPolicy::Subscribe,
+            !matches!(action, DocumentAction::Publish(_)) || policy.can_publish(),
             "Subscribe policy does not allow publication"
         );
         let repository_path = format!("profiles/{profile}/{relative}");
@@ -406,17 +414,36 @@ impl Library {
             report.base_sha256.as_deref(),
             incoming_comparison.as_deref(),
         );
+        let safe_to_download = kind == AssetKind::Instructions;
+        if let DocumentAction::Reconcile {
+            trusted_download,
+            trusted_publish,
+        } = action
+        {
+            if report.status == DocumentStatus::ReadyToApply
+                && !safe_to_download
+                && !trusted_download
+            {
+                report.status = DocumentStatus::NeedsTrust;
+            }
+            report.automatic_publication_needs_trust = !trusted_publish
+                && report.status == DocumentStatus::LocalChange
+                && local.is_some()
+                && policy.publishes_automatically();
+        }
         let accepted = match action {
-            DocumentAction::Apply(hash)
+            DocumentAction::Apply(_) | DocumentAction::Reconcile { .. }
                 if matches!(
                     report.status,
                     DocumentStatus::Current | DocumentStatus::ReadyToApply
                 ) =>
             {
-                ensure!(
-                    report.incoming_sha256.as_deref() == Some(hash),
-                    "Incoming document changed or does not match the reviewed SHA-256"
-                );
+                if let DocumentAction::Apply(hash) = action {
+                    ensure!(
+                        report.incoming_sha256.as_deref() == Some(hash),
+                        "Incoming document changed or does not match the reviewed SHA-256"
+                    );
+                }
                 let incoming = incoming.as_deref().context("Missing incoming document")?;
                 validate_document(definition.harness, kind, incoming)?;
                 if report.status == DocumentStatus::ReadyToApply {
@@ -430,11 +457,20 @@ impl Library {
                 }
                 incoming_comparison.context("Missing incoming content digest")?
             }
-            DocumentAction::Publish(hash) if report.status == DocumentStatus::LocalChange => {
-                ensure!(
-                    report.local_sha256.as_deref() == Some(hash),
-                    "Local document changed or does not match the reviewed SHA-256"
-                );
+            DocumentAction::Publish(_)
+            | DocumentAction::Reconcile {
+                trusted_publish: true,
+                ..
+            } if report.status == DocumentStatus::LocalChange
+                && (matches!(action, DocumentAction::Publish(_))
+                    || (policy.publishes_automatically() && local.is_some())) =>
+            {
+                if let DocumentAction::Publish(hash) = action {
+                    ensure!(
+                        report.local_sha256.as_deref() == Some(hash),
+                        "Local document changed or does not match the reviewed SHA-256"
+                    );
+                }
                 let local = local
                     .as_deref()
                     .context("Publishing a deleted document is unsupported")?;
@@ -446,7 +482,12 @@ impl Library {
                     "Update tracked harness document",
                 )?;
                 report.status = DocumentStatus::Published;
-                hash.to_owned()
+                let accepted = report
+                    .local_sha256
+                    .clone()
+                    .context("Missing local document digest")?;
+                report.incoming_sha256 = Some(accepted.clone());
+                accepted
             }
             _ => return Ok(report),
         };

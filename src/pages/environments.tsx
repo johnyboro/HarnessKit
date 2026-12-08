@@ -8,12 +8,17 @@ import {
   type LibrarySnapshot,
   type LocalRoot,
 } from "@/components/environments/library-editor";
+import {
+  type LocalBinding,
+  LocalSync,
+} from "@/components/environments/local-sync";
 import { transport } from "@/lib/transport";
 
 type EnvironmentOverview = {
   local: { id: string; name: string } | null;
   roots: LocalRoot[];
   library: LibrarySnapshot | null;
+  bindings?: Record<string, LocalBinding>;
 };
 
 const card = "space-y-3 rounded-xl border border-border bg-card p-5";
@@ -295,6 +300,26 @@ export default function EnvironmentsPage() {
                       key={`${selectedId}:${library.revision}`}
                       choices={documents}
                     />
+                    {selectedId === overview.local?.id && (
+                      <LocalSync
+                        assigned={environment.profiles}
+                        profiles={library.manifest.profiles}
+                        roots={overview.roots}
+                        bindings={overview.bindings ?? {}}
+                        saved={(binding) =>
+                          setOverview(
+                            (current) =>
+                              current && {
+                                ...current,
+                                bindings: {
+                                  ...current.bindings,
+                                  [binding.profile]: binding,
+                                },
+                              },
+                          )
+                        }
+                      />
+                    )}
                   </>
                 )}
                 <AssignmentHistory key={library.revision} />

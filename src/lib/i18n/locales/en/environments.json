@@ -51,5 +51,22 @@
   "skillRepository": "Followed repository URL",
   "skillPath": "Repository-relative skill directory",
   "removeMember": "Remove member",
-  "addMember": "Add member"
+  "addMember": "Add member",
+  "libraryMode": "Library sync mode",
+  "inheritMode": "Inherit mode",
+  "assetMode": "Sync mode for {{path}}",
+  "modeUntracked": "Untracked",
+  "modeSubscribe": "Subscribe",
+  "modeManual": "Manual sync",
+  "modeAutomatic": "Auto sync",
+  "localSync": "Local sync and trust",
+  "binding": "Local profile binding",
+  "localRoot": "Local root",
+  "trustDescription": "These permissions apply only on this machine. Enable them only for paths you trust.",
+  "trustDownload": "Trust automatic deployment for this path",
+  "trustPublish": "Allow automatic publication in Auto sync mode",
+  "saveBinding": "Save local binding",
+  "syncNow": "Sync now",
+  "pendingBinding": "Choose a local root before syncing this profile.",
+  "publishTrustRequired": "Automatic publication requires local permission"
 }

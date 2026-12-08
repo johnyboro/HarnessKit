@@ -37,6 +37,8 @@ fn main() {
             commands::environment_overview,
             commands::update_environment_assignments,
             commands::edit_library,
+            commands::bind_library_profile,
+            commands::sync_library,
             commands::review_library_document,
             commands::library_assignment_history,
             commands::library_assignment_diff,

@@ -84,6 +84,11 @@ pub fn build_router(state: WebState) -> Router {
         )
         .route("/api/edit_library", post(handlers::server::edit_library))
         .route(
+            "/api/bind_library_profile",
+            post(handlers::server::bind_library_profile),
+        )
+        .route("/api/sync_library", post(handlers::server::sync_library))
+        .route(
             "/api/review_library_document",
             post(handlers::server::review_library_document),
         )

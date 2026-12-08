@@ -1,4 +1,4 @@
-use super::library::validate_remote;
+use super::library::{SyncPolicy, validate_remote};
 use super::native_file::{read_regular, replace, save_state, validate_portable_slug};
 use super::{EnvironmentIdentity, Harness, Library, discover};
 use crate::auditor::{AuditInput, Auditor};
@@ -37,6 +37,22 @@ impl SkillReference {
             "Invalid repository-relative skill path"
         );
         Ok(())
+    }
+}
+
+impl std::str::FromStr for SkillReference {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        let (repository, path) = value
+            .split_once('#')
+            .context("Expected repository-url#skill-path")?;
+        let skill = Self {
+            repository: repository.to_owned(),
+            path: path.to_owned(),
+        };
+        skill.validate()?;
+        Ok(skill)
     }
 }
 
@@ -103,6 +119,7 @@ pub struct SkillGroupPlan {
     pub missing_root: bool,
     pub shared_directory: bool,
     pub items: Vec<SkillPlanItem>,
+    pub policy: SyncPolicy,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -113,6 +130,7 @@ pub enum SkillStatus {
     MissingSkill,
     BundleNeedsManualInstall,
     NeedsApproval,
+    AuditBlocked,
     DestinationConflict,
     Current,
     Installed,
@@ -138,6 +156,7 @@ pub enum SkillAction<'a> {
     Plan,
     Show(&'a SkillReference),
     Approve(&'a SkillReference, &'a str),
+    Reconcile(&'a BTreeSet<SkillReference>),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -247,6 +266,20 @@ impl Library {
             .filter(|definition| definition.profiles.contains(&profile))
             .context("Profile is not assigned to this environment")?;
         let definition = &snapshot.manifest.profiles[&profile];
+        let policy = definition
+            .policy
+            .unwrap_or(snapshot.manifest.default_policy);
+        let mut plan = SkillGroupPlan {
+            revision: snapshot.revision,
+            profile,
+            missing_root: false,
+            shared_directory: false,
+            items: Vec::new(),
+            policy,
+        };
+        if policy == SyncPolicy::Untracked {
+            return Ok(plan);
+        }
         let skills = effective_skills(
             &definition.skills,
             &environment.skills,
@@ -261,14 +294,10 @@ impl Library {
         let target = target(definition.harness, selector, native_profile)?;
         let store = Mutex::new(Store::open(&self.data_dir().join("metadata.db"))?);
         let repositories = store.lock().list_repositories()?;
-        let mut plan = SkillGroupPlan {
-            revision: snapshot.revision,
-            profile,
-            missing_root: target.is_none(),
-            shared_directory: target.as_ref().is_some_and(|target| target.shared),
-            items: Vec::new(),
-        };
-        let mut approvals = None;
+        plan.missing_root = target.is_none();
+        plan.shared_directory = target.as_ref().is_some_and(|target| target.shared);
+        let mut approvals = Vec::new();
+        let mut refresh_errors = BTreeMap::new();
         for skill in skills {
             let mut item = SkillPlanItem {
                 skill: skill.clone(),
@@ -291,8 +320,35 @@ impl Library {
                     library: snapshot.manifest.id,
                     environment: identity.id,
                 };
+                if let (SkillAction::Reconcile(trusted), Some(repo)) = (&action, repo)
+                    && trusted.contains(&skill)
+                {
+                    // Coalesce fetches across skills in the same repository,
+                    // even when an editor triggers multiple reconciliation cycles.
+                    let error = refresh_errors.entry(&repo.id).or_insert_with(|| {
+                        let due = repo.last_synced_at.is_none_or(|last| {
+                            chrono::Utc::now() - last >= chrono::Duration::seconds(30)
+                        });
+                        if !due {
+                            return None;
+                        }
+                        repositories::sync_repository(
+                            &store,
+                            &self.data_dir().join("repos"),
+                            &repo.id,
+                        )
+                        .err()
+                        .map(|error| error.to_string())
+                    });
+                    if let Some(error) = error {
+                        item.status = SkillStatus::Error;
+                        item.error = Some(error.clone());
+                        plan.items.push(item);
+                        continue;
+                    }
+                }
                 match context.inspect(&mut item, repo.map(|repo| repo.id.as_str()), &action) {
-                    Ok(Some(approval)) => approvals = Some((plan.items.len(), approval)),
+                    Ok(Some(approval)) => approvals.push((plan.items.len(), approval)),
                     Ok(None) => {}
                     Err(error) => {
                         item.status = SkillStatus::Error;
@@ -319,25 +375,23 @@ impl Library {
                 item.status = SkillStatus::DestinationConflict;
             }
         }
-        if let (Some((index, approval)), Some(target)) = (approvals, &target)
-            && matches!(
-                plan.items[index].status,
-                SkillStatus::NeedsApproval | SkillStatus::Current
-            )
-        {
-            let directory = target
-                .inspect(&approval.name, true)?
-                .context("Missing skill directory")?;
-            let path = directory.join("SKILL.md");
-            if approval.original.as_deref() != Some(&approval.content) {
-                ensure!(
-                    !directory.join("SKILL.md.disabled").exists(),
-                    "Destination has a disabled skill"
-                );
-                replace(&path, approval.original.as_deref(), &approval.content)?;
-                plan.items[index].status = SkillStatus::Installed;
+        if let Some(target) = &target {
+            for (index, approval) in approvals {
+                let item = &mut plan.items[index];
+                if matches!(
+                    item.status,
+                    SkillStatus::NeedsApproval | SkillStatus::Current
+                ) {
+                    match approval.deploy(target) {
+                        Ok(true) => item.status = SkillStatus::Installed,
+                        Ok(false) => item.status = SkillStatus::Current,
+                        Err(error) => {
+                            item.status = SkillStatus::Error;
+                            item.error = Some(error.to_string());
+                        }
+                    }
+                }
             }
-            save_state(&approval.state_path, &approval.managed)?;
         }
         Ok(plan)
     }
@@ -371,6 +425,28 @@ struct Approval {
     content: String,
     managed: ManagedSkill,
     state_path: PathBuf,
+}
+
+impl Approval {
+    fn deploy(self, target: &SkillTarget) -> Result<bool> {
+        let directory = target
+            .inspect(&self.name, true)?
+            .context("Missing skill directory")?;
+        let changed = self.original.as_deref() != Some(&self.content);
+        if changed {
+            ensure!(
+                !directory.join("SKILL.md.disabled").exists(),
+                "Destination has a disabled skill"
+            );
+            replace(
+                &directory.join("SKILL.md"),
+                self.original.as_deref(),
+                &self.content,
+            )?;
+        }
+        save_state(&self.state_path, &self.managed)?;
+        Ok(changed)
+    }
 }
 
 impl SkillContext<'_> {
@@ -442,7 +518,10 @@ impl SkillContext<'_> {
         } else {
             SkillStatus::DestinationConflict
         };
-        if matches!(action, SkillAction::Show(skill) | SkillAction::Approve(skill, _) if **skill == item.skill)
+        let auto_install = item.status == SkillStatus::NeedsApproval
+            && matches!(action, SkillAction::Reconcile(trusted) if trusted.contains(&item.skill));
+        if auto_install
+            || matches!(action, SkillAction::Show(skill) | SkillAction::Approve(skill, _) if **skill == item.skill)
         {
             let now = chrono::Utc::now();
             item.findings = Auditor::new()
@@ -484,31 +563,43 @@ impl SkillContext<'_> {
                 *approved == hash,
                 "Skill changed or does not match the reviewed SHA-256"
             );
-            ensure!(
-                !crate::auditor::rules::contains_literal_secret(&content),
-                "Skill appears to contain a plaintext secret"
-            );
-            ensure!(
-                !content.contains('\0')
-                    && !content
-                        .lines()
-                        .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> ")),
-                "Skill contains binary data or merge markers"
-            );
-            return Ok(Some(Approval {
-                name,
-                original,
-                content,
-                managed: ManagedSkill {
-                    library: self.library,
-                    environment: self.environment,
-                    skill: item.skill.clone(),
-                    sha256: hash,
-                    repository_revision: commit,
-                },
-                state_path,
-            }));
+        } else if !auto_install {
+            return Ok(None);
         }
-        Ok(None)
+        if auto_install
+            && item.findings.iter().any(|finding| {
+                matches!(
+                    finding.severity,
+                    crate::models::Severity::High | crate::models::Severity::Critical
+                )
+            })
+        {
+            item.status = SkillStatus::AuditBlocked;
+            return Ok(None);
+        }
+        ensure!(
+            !crate::auditor::rules::contains_literal_secret(&content),
+            "Skill appears to contain a plaintext secret"
+        );
+        ensure!(
+            !content.contains('\0')
+                && !content
+                    .lines()
+                    .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> ")),
+            "Skill contains binary data or merge markers"
+        );
+        Ok(Some(Approval {
+            name,
+            original,
+            content,
+            managed: ManagedSkill {
+                library: self.library,
+                environment: self.environment,
+                skill: item.skill.clone(),
+                sha256: hash,
+                repository_revision: commit,
+            },
+            state_path,
+        }))
     }
 }

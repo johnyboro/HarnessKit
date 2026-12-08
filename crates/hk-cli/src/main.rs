@@ -163,9 +163,19 @@ enum LibraryCommand {
         root: String,
         #[arg(long)]
         native_profile: Option<String>,
-        /// Explicitly allow automatic publication for supported assets
-        #[arg(long)]
+        // Accepted for bindings made with earlier versions. Bounded settings
+        // now follow the effective mode without a second opt-in.
+        #[arg(long, hide = true)]
         allow_publish: bool,
+        /// Trust this tracked path for automatic deployment (repeatable)
+        #[arg(long)]
+        trust_document: Vec<String>,
+        /// Allow this tracked path to publish automatically in Auto sync mode (repeatable)
+        #[arg(long)]
+        allow_document_publish: Vec<String>,
+        /// Trust a followed repository's skill for automatic downloads, as URL#path (repeatable)
+        #[arg(long)]
+        trust_skill: Vec<hk_core::distributed::SkillReference>,
     },
     /// Show persistent local profile bindings
     Bindings,
@@ -243,8 +253,7 @@ enum LibraryCommand {
         profile: uuid::Uuid,
         #[arg(long, default_value = "default")]
         root: String,
-        /// Allow automatic publication when the effective policy is automatic
-        #[arg(long)]
+        #[arg(long, hide = true)]
         allow_publish: bool,
         /// Stay in the foreground and watch for changes
         #[arg(long)]
@@ -322,15 +331,22 @@ fn main() -> Result<()> {
                 profile,
                 root,
                 native_profile,
-                allow_publish,
+                allow_publish: _,
+                trust_document,
+                allow_document_publish,
+                trust_skill,
             } => {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&library.bind(
-                        profile,
-                        &root,
-                        native_profile,
-                        allow_publish
+                        hk_core::distributed::BindingRequest {
+                            profile,
+                            root,
+                            native_profile,
+                            trusted_documents: trust_document.into_iter().collect(),
+                            publish_documents: allow_document_publish.into_iter().collect(),
+                            trusted_skills: trust_skill.into_iter().collect(),
+                        }
                     )?)?
                 );
                 return Ok(());
@@ -485,7 +501,7 @@ fn main() -> Result<()> {
             LibraryCommand::SyncCodexPreference {
                 profile,
                 root,
-                allow_publish,
+                allow_publish: _,
                 watch,
                 poll_seconds,
             } => {
@@ -498,7 +514,6 @@ fn main() -> Result<()> {
                     library.watch_codex_preference(
                         profile,
                         &root,
-                        allow_publish,
                         std::time::Duration::from_secs(poll_seconds),
                         |report| {
                             if let Err(error) = report.and_then(print) {
@@ -507,13 +522,7 @@ fn main() -> Result<()> {
                         },
                     )?;
                 } else {
-                    print(library.codex_preference(
-                        profile,
-                        &root,
-                        PreferenceAction::Sync {
-                            authorize_automatic: allow_publish,
-                        },
-                    )?)?;
+                    print(library.codex_preference(profile, &root, PreferenceAction::Sync)?)?;
                 }
                 return Ok(());
             }
