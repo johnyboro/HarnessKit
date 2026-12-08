@@ -9,6 +9,7 @@ mod native_file;
 mod opencode_mcp;
 mod preferences;
 mod remote_mcp;
+mod skill_deployment;
 mod skill_groups;
 
 pub use bindings::{Binding, BindingRequest, Reconciliation};

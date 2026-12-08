@@ -1,9 +1,11 @@
 use super::library::{SyncPolicy, validate_remote};
-use super::native_file::{read_regular, replace, save_state, validate_portable_slug};
+use super::native_file::{read_regular, save_state, validate_portable_slug};
+use super::skill_deployment::{install, live_digest};
 use super::{EnvironmentIdentity, Harness, Library, discover};
 use crate::auditor::{AuditInput, Auditor};
 use crate::models::{AuditFinding, ExtensionKind, Source, SourceOrigin};
-use crate::repositories::{self, MarkdownSkill};
+use crate::repositories::{self, RepositorySkill};
+use crate::skill_package::{Package, PackageFile};
 use crate::store::Store;
 use anyhow::{Context, Result, ensure};
 use parking_lot::Mutex;
@@ -147,6 +149,9 @@ pub struct SkillPlanItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PackageFile>,
+    pub executable_content: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<AuditFinding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -176,9 +181,9 @@ struct SkillTarget {
 }
 
 impl SkillTarget {
-    fn inspect(&self, name: &str, create: bool) -> Result<Option<PathBuf>> {
+    fn inspect(&self, name: Option<&str>, create: bool) -> Result<Option<PathBuf>> {
         let mut path = self.root.clone();
-        for part in self.folders.iter().copied().chain(std::iter::once(name)) {
+        for part in self.folders.iter().copied().chain(name) {
             path.push(part);
             match fs::symlink_metadata(&path) {
                 Ok(metadata) if metadata.file_type().is_dir() => {}
@@ -230,10 +235,6 @@ fn target(
         folders,
         shared,
     }))
-}
-
-fn digest(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 fn read_skill_name(text: &str) -> Result<String> {
@@ -306,6 +307,8 @@ impl Library {
                 sha256: None,
                 destination: None,
                 content: None,
+                files: Vec::new(),
+                executable_content: false,
                 findings: Vec::new(),
                 error: None,
             };
@@ -409,6 +412,22 @@ impl Library {
             .url;
         Ok(url)
     }
+
+    pub fn refresh_skill_repository(&self, url: &str) -> Result<()> {
+        validate_remote(url)?;
+        let store = Mutex::new(Store::open(&self.data_dir().join("metadata.db"))?);
+        let repository = store
+            .lock()
+            .list_repositories()?
+            .into_iter()
+            .find(|repository| repository.url == url)
+            .context("Repository is not followed locally")?;
+        Ok(repositories::sync_repository(
+            &store,
+            &self.data_dir().join("repos"),
+            &repository.id,
+        )?)
+    }
 }
 
 struct SkillContext<'a> {
@@ -422,26 +441,24 @@ struct SkillContext<'a> {
 struct Approval {
     name: String,
     original: Option<String>,
-    content: String,
+    package: Package,
     managed: ManagedSkill,
     state_path: PathBuf,
 }
 
 impl Approval {
     fn deploy(self, target: &SkillTarget) -> Result<bool> {
-        let directory = target
-            .inspect(&self.name, true)?
+        let parent = target
+            .inspect(None, true)?
             .context("Missing skill directory")?;
-        let changed = self.original.as_deref() != Some(&self.content);
+        let directory = parent.join(&self.name);
+        let changed = self.original.as_deref() != Some(&self.managed.sha256);
         if changed {
-            ensure!(
-                !directory.join("SKILL.md.disabled").exists(),
-                "Destination has a disabled skill"
-            );
-            replace(
-                &directory.join("SKILL.md"),
+            install(
+                &self.package,
+                &target.root,
+                &directory,
                 self.original.as_deref(),
-                &self.content,
             )?;
         }
         save_state(&self.state_path, &self.managed)?;
@@ -460,36 +477,48 @@ impl SkillContext<'_> {
             item.status = SkillStatus::RepositoryNotFollowed;
             return Ok(None);
         };
-        let (commit, content) = match repositories::markdown_skill_at_path(
+        let (commit, package) = match repositories::skill_package_at_path(
             self.store,
             &self.data_dir.join("repos"),
             repo_id,
             &item.skill.path,
         )? {
-            MarkdownSkill::Missing => {
+            RepositorySkill::Missing => {
                 item.status = SkillStatus::MissingSkill;
                 return Ok(None);
             }
-            MarkdownSkill::BundleNeedsManualInstall => {
+            RepositorySkill::BundleNeedsManualInstall => {
                 item.status = SkillStatus::BundleNeedsManualInstall;
                 return Ok(None);
             }
-            MarkdownSkill::Available { commit, content } => (commit, content),
+            RepositorySkill::Available { commit, package } => (commit, package),
         };
-        let name = read_skill_name(&content)?;
-        let hash = digest(&content);
+        let content = package.markdown()?;
+        let name = read_skill_name(content)?;
+        let hash = package.digest();
+        item.executable_content = package.executable_content();
+        if matches!(action, SkillAction::Show(skill) if **skill == item.skill) {
+            item.files = package.manifest();
+        }
         item.repository_revision = Some(commit.clone());
         item.sha256 = Some(hash.clone());
         let destination = self.target.destination(&name);
         item.destination = Some(destination.clone());
-        let existing_dir = self.target.inspect(&name, false)?;
+        let existing_dir = self.target.inspect(Some(&name), false)?;
         let original = match &existing_dir {
             Some(directory) => {
                 if fs::symlink_metadata(directory.join("SKILL.md.disabled")).is_ok() {
                     item.status = SkillStatus::DestinationConflict;
                     return Ok(None);
                 }
-                read_regular(&destination)?
+                match live_digest(directory) {
+                    Ok(digest) => digest,
+                    Err(error) => {
+                        item.status = SkillStatus::DestinationConflict;
+                        item.error = Some(error.to_string());
+                        return Ok(None);
+                    }
+                }
             }
             None => None,
         };
@@ -504,11 +533,11 @@ impl SkillContext<'_> {
                 && state.library == self.library
                 && state.environment == self.environment
         });
-        let matches = original.as_deref() == Some(&content);
+        let matches = original.as_deref() == Some(hash.as_str());
         let local_unchanged = owned
-            && state.as_ref().is_some_and(|state| {
-                original.as_deref().map(digest).as_deref() == Some(state.sha256.as_str())
-            });
+            && state
+                .as_ref()
+                .is_some_and(|state| original.as_deref() == Some(state.sha256.as_str()));
         item.status = if state.is_some() && !owned {
             SkillStatus::DestinationConflict
         } else if matches && owned {
@@ -519,41 +548,53 @@ impl SkillContext<'_> {
             SkillStatus::DestinationConflict
         };
         let auto_install = item.status == SkillStatus::NeedsApproval
+            && !item.executable_content
             && matches!(action, SkillAction::Reconcile(trusted) if trusted.contains(&item.skill));
         if auto_install
             || matches!(action, SkillAction::Show(skill) | SkillAction::Approve(skill, _) if **skill == item.skill)
         {
             let now = chrono::Utc::now();
-            item.findings = Auditor::new()
-                .audit(&AuditInput {
-                    extension_id: format!("{}:{}", item.skill.repository, item.skill.path),
-                    kind: ExtensionKind::Skill,
-                    name: name.clone(),
-                    content: content.clone(),
-                    raw_config: String::new(),
-                    source: Source {
-                        origin: SourceOrigin::Git,
-                        url: Some(item.skill.repository.clone()),
-                        version: None,
-                        commit_hash: Some(commit.clone()),
-                        from_manifest: false,
-                    },
-                    file_path: item.skill.path.clone(),
-                    mcp_command: None,
-                    mcp_args: vec![],
-                    mcp_env: Default::default(),
-                    installed_at: now,
-                    updated_at: now,
-                    permissions: vec![],
-                    cli_parent_id: None,
-                    cli_meta: None,
-                    child_permissions: vec![],
-                    pack: None,
+            let input = AuditInput {
+                extension_id: format!("{}:{}", item.skill.repository, item.skill.path),
+                kind: ExtensionKind::Skill,
+                name: name.clone(),
+                content: String::new(),
+                raw_config: String::new(),
+                source: Source {
+                    origin: SourceOrigin::Git,
+                    url: Some(item.skill.repository.clone()),
+                    version: None,
+                    commit_hash: Some(commit.clone()),
+                    from_manifest: false,
+                },
+                file_path: item.skill.path.clone(),
+                mcp_command: None,
+                mcp_args: vec![],
+                mcp_env: Default::default(),
+                installed_at: now,
+                updated_at: now,
+                permissions: vec![],
+                cli_parent_id: None,
+                cli_meta: None,
+                child_permissions: vec![],
+                pack: None,
+            };
+            let auditor = Auditor::new();
+            item.findings = package
+                .text_files()
+                .flat_map(|(path, text)| {
+                    auditor
+                        .audit(&AuditInput {
+                            content: text.to_owned(),
+                            file_path: format!("{}/{path}", item.skill.path),
+                            ..input.clone()
+                        })
+                        .findings
                 })
-                .findings;
+                .collect();
         }
         if matches!(action, SkillAction::Show(skill) if **skill == item.skill) {
-            item.content = Some(content);
+            item.content = Some(content.to_owned());
             return Ok(None);
         }
         if let SkillAction::Approve(skill, approved) = action
@@ -578,20 +619,22 @@ impl SkillContext<'_> {
             return Ok(None);
         }
         ensure!(
-            !crate::auditor::rules::contains_literal_secret(&content),
+            !package
+                .text_files()
+                .any(|(_, text)| crate::auditor::rules::contains_literal_secret(text)),
             "Skill appears to contain a plaintext secret"
         );
         ensure!(
             !content.contains('\0')
-                && !content
+                && !package.text_files().any(|(_, text)| text
                     .lines()
-                    .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> ")),
+                    .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> "))),
             "Skill contains binary data or merge markers"
         );
         Ok(Some(Approval {
             name,
             original,
-            content,
+            package,
             managed: ManagedSkill {
                 library: self.library,
                 environment: self.environment,

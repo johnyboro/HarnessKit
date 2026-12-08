@@ -260,15 +260,16 @@ pub fn item_content(
     Ok(std::fs::read_to_string(skill_md)?)
 }
 
-/// Read a Markdown-only skill by its exact repository path. The current
+/// Read a skill by its exact repository path. The current
 /// followed checkout is locked and the bytes come from a single Git revision,
 /// rather than from potentially modified or symlinked working-tree files.
-pub(crate) fn markdown_skill_at_path(
+pub(crate) fn skill_package_at_path(
     store: &Mutex<Store>,
     cache_root: &Path,
     repo_id: &str,
     path: &str,
-) -> anyhow::Result<MarkdownSkill> {
+) -> anyhow::Result<RepositorySkill> {
+    use crate::skill_package::{File, MAX_BYTES, MAX_FILES, Package, ROOT_ENTRIES, allowed_path};
     let (_, checkout) = lock_repository(store, cache_root, repo_id)?;
     let git_dir = checkout.dir.join(".git");
     anyhow::ensure!(
@@ -285,43 +286,61 @@ pub(crate) fn markdown_skill_at_path(
     } else {
         format!("{commit}:{path}")
     };
-    let listing = match run(&["ls-tree", &tree]) {
-        Ok(listing) => listing,
-        Err(_) => return Ok(MarkdownSkill::Missing),
-    };
-    let Some(entry) = listing.lines().find(|line| line.ends_with("\tSKILL.md")) else {
-        return Ok(MarkdownSkill::Missing);
-    };
-    // At the repository root, permit common ancillary documentation but
-    // never treat sibling directories or executable files as part of this skill.
-    let includes_other_files = listing.lines().any(|line| {
-        !line.ends_with("\tSKILL.md")
-            && !(path == "."
-                && line.split_once('\t').is_some_and(|(mode, name)| {
-                    mode.starts_with("100644 blob ")
-                        && matches!(name, "README.md" | "LICENSE" | "LICENSE.md" | ".gitignore")
-                }))
-    });
-    if !entry.starts_with("100644 blob ") || includes_other_files {
-        return Ok(MarkdownSkill::BundleNeedsManualInstall);
+    if run(&["cat-file", "-t", &tree]).is_err()
+        || run(&["ls-tree", &tree, "--", "SKILL.md"])?.is_empty()
+    {
+        return Ok(RepositorySkill::Missing);
     }
-    let object = entry
-        .split_ascii_whitespace()
-        .nth(2)
-        .ok_or_else(|| anyhow::anyhow!("Invalid Git tree entry"))?;
-    let size: u64 = run(&["cat-file", "-s", object])?.parse()?;
-    anyhow::ensure!(size <= 1024 * 1024, "Skill Markdown is too large");
-    let content = String::from_utf8(git::run_bytes(
-        Some(&checkout.dir),
-        &["cat-file", "blob", object],
-    )?)?;
-    Ok(MarkdownSkill::Available { commit, content })
+    let mut args = vec!["ls-tree", "-r", "-z", &tree, "--"];
+    if path == "." {
+        args.extend_from_slice(ROOT_ENTRIES);
+    }
+    let listing = String::from_utf8(git::run_bytes(Some(&checkout.dir), &args)?)?;
+    let mut package = Package::default();
+    let mut remaining = MAX_BYTES;
+    for entry in listing.split_terminator('\0') {
+        let (header, path) = entry
+            .split_once('\t')
+            .ok_or_else(|| anyhow::anyhow!("Invalid skill tree entry"))?;
+        let mut header = header.split_ascii_whitespace();
+        let mode = header.next().unwrap_or_default();
+        if !matches!(mode, "100644" | "100755")
+            || header.next() != Some("blob")
+            || !allowed_path(path)
+        {
+            return Ok(RepositorySkill::BundleNeedsManualInstall);
+        }
+        let object = header
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("Invalid skill Git object"))?;
+        anyhow::ensure!(
+            package.files.len() < MAX_FILES,
+            "Skill package contains too many files"
+        );
+        let size: usize = run(&["cat-file", "-s", object])?.parse()?;
+        anyhow::ensure!(size <= remaining, "Skill package exceeds the size limit");
+        let bytes = git::run_bytes(Some(&checkout.dir), &["cat-file", "blob", object])?;
+        anyhow::ensure!(bytes.len() == size, "Skill Git object size changed");
+        remaining -= size;
+        package.files.insert(
+            path.to_owned(),
+            File {
+                bytes,
+                executable: mode == "100755",
+            },
+        );
+    }
+    package.validate()?;
+    Ok(RepositorySkill::Available { commit, package })
 }
 
-pub(crate) enum MarkdownSkill {
+pub(crate) enum RepositorySkill {
     Missing,
     BundleNeedsManualInstall,
-    Available { commit: String, content: String },
+    Available {
+        commit: String,
+        package: crate::skill_package::Package,
+    },
 }
 
 /// Stop tracking a repository and remove its checkout. Skills installed from

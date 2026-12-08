@@ -222,6 +222,8 @@ enum LibraryCommand {
     },
     /// Follow a skill repository using HarnessKit's existing repository cache
     FollowSkillRepository { remote: String },
+    /// Fetch the latest revision of a followed skill repository
+    RefreshSkillRepository { remote: String },
     /// Review persistent skill assignments or approve a specific skill revision
     Skills {
         profile: uuid::Uuid,
@@ -412,6 +414,11 @@ fn main() -> Result<()> {
             })?,
             LibraryCommand::FollowSkillRepository { remote } => {
                 println!("{}", library.follow_skill_repository(&remote)?);
+                return Ok(());
+            }
+            LibraryCommand::RefreshSkillRepository { remote } => {
+                library.refresh_skill_repository(&remote)?;
+                println!("{}", serde_json::json!({"refreshed": remote}));
                 return Ok(());
             }
             LibraryCommand::Skills {

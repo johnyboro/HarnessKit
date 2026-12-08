@@ -37,6 +37,9 @@ sha2 = { workspace = true }
 [dev-dependencies]
 serial_test = "3"
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 # When building for musl, compile OpenSSL from source instead of linking
 # to system libssl (which doesn't exist in musl environments).
 [target.'cfg(target_env = "musl")'.dependencies]

@@ -18,7 +18,7 @@ pub(super) fn read_regular(path: &Path) -> Result<Option<String>> {
         path.display()
     );
     let mut contents = String::new();
-    fs::File::open(path)?
+    crate::skill_package::open_regular(path)?
         .take((MAX_BYTES + 1) as u64)
         .read_to_string(&mut contents)
         .context("Could not read the file as UTF-8")?;

@@ -894,6 +894,170 @@ fn document_sync_modes_control_publication_and_safe_downloads() {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn multi_file_skills_update_atomically_and_preserve_local_bundle_edits() {
+    let fixture = tempfile::tempdir().unwrap();
+    let sources = fixture.path().join("skills");
+    let author = fixture.path().join("author");
+    let home = fixture.path().join("node");
+    for path in [&sources, &author] {
+        fs::create_dir(path).unwrap();
+        git(path, &["init", "--initial-branch=main"]);
+    }
+    let skill_dir = sources.join("skills/research");
+    fs::create_dir_all(skill_dir.join("references")).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: research\ndescription: Check sources.\n---\n\nUse the reference list.\n",
+    )
+    .unwrap();
+    let reference = skill_dir.join("references/checklist.md");
+    fs::write(&reference, "# Checklist v1\n").unwrap();
+    git(&sources, &["add", "--all"]);
+    git(&sources, &["commit", "-m", "Create research bundle"]);
+    let origin = format!("file://{}", sources.display());
+
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    let identity = environment(&home, &["init", "Node"]);
+    let profile = "36e9a00c-e15a-46c6-87de-c1641880544c";
+    let environment_id = identity["id"].as_str().unwrap();
+    fs::write(
+        author.join("harnesskit.json"),
+        json!({
+            "version": 1,
+            "id": "fd4471cc-9945-45da-8a8e-550cc8ba79d8",
+            "default_policy": "subscribe",
+            "profiles": { (profile): { "harness": "codex", "name": "Research",
+                "skills": {"include": [{"repository": origin, "path": "skills/research"}]} } },
+            "environments": { (environment_id): {"name": "Node", "profiles": [profile]} }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    git(&author, &["add", "--all"]);
+    git(&author, &["commit", "-m", "Assign research bundle"]);
+    let library_url = format!("file://{}", author.display());
+    library(&home, &["connect", &library_url]);
+    let follow = hk(&home)
+        .args(["library", "follow-skill-repository", &origin])
+        .output()
+        .unwrap();
+    assert!(
+        follow.status.success(),
+        "{}",
+        String::from_utf8_lossy(&follow.stderr)
+    );
+    library(
+        &home,
+        &[
+            "bind",
+            profile,
+            "--trust-skill",
+            &format!("{origin}#skills/research"),
+        ],
+    );
+    let sync = || library(&home, &["sync"])["profiles"][0]["skills"]["Ok"]["items"][0].clone();
+    let installed = home.join(".agents/skills/research");
+    assert_eq!(sync()["status"], "installed");
+    assert_eq!(
+        fs::read_to_string(installed.join("references/checklist.md")).unwrap(),
+        "# Checklist v1\n"
+    );
+
+    let refresh_source = || {
+        git(&sources, &["add", "--all"]);
+        git(&sources, &["commit", "-m", "Update research bundle"]);
+        library(&home, &["refresh-skill-repository", &origin]);
+    };
+    fs::write(&reference, "# Checklist v2\n").unwrap();
+    refresh_source();
+    assert_eq!(sync()["status"], "installed");
+    assert_eq!(
+        fs::read_to_string(installed.join("references/checklist.md")).unwrap(),
+        "# Checklist v2\n"
+    );
+    fs::write(
+        installed.join("references/checklist.md"),
+        "# My local checklist\n",
+    )
+    .unwrap();
+    fs::write(&reference, "# Checklist v3\n").unwrap();
+    refresh_source();
+    assert_eq!(sync()["status"], "destination_conflict");
+    assert_eq!(
+        fs::read_to_string(installed.join("references/checklist.md")).unwrap(),
+        "# My local checklist\n"
+    );
+    fs::write(
+        installed.join("references/checklist.md"),
+        "# Checklist v2\n",
+    )
+    .unwrap();
+
+    fs::create_dir(skill_dir.join("scripts")).unwrap();
+    fs::write(
+        skill_dir.join("scripts/helper.sh"),
+        "#!/bin/sh\nprintf 'test\\n'\n",
+    )
+    .unwrap();
+    git(&sources, &["add", "--all"]);
+    git(
+        &sources,
+        &[
+            "update-index",
+            "--chmod=+x",
+            "skills/research/scripts/helper.sh",
+        ],
+    );
+    git(&sources, &["commit", "-m", "Add executable helper"]);
+    library(&home, &["refresh-skill-repository", &origin]);
+    assert_eq!(sync()["status"], "needs_approval");
+    assert!(!installed.join("scripts/helper.sh").exists());
+    let reviewed = library(
+        &home,
+        &[
+            "skills",
+            profile,
+            "--repository",
+            &origin,
+            "--skill-path",
+            "skills/research",
+        ],
+    );
+    let reviewed = &reviewed["items"][0];
+    assert_eq!(reviewed["executable_content"], true);
+    assert_eq!(reviewed["files"].as_array().unwrap().len(), 3);
+    let applied = library(
+        &home,
+        &[
+            "skills",
+            profile,
+            "--repository",
+            &origin,
+            "--skill-path",
+            "skills/research",
+            "--approve-sha256",
+            reviewed["sha256"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(applied["items"][0]["status"], "installed");
+    assert_eq!(
+        fs::read_to_string(installed.join("references/checklist.md")).unwrap(),
+        "# Checklist v3\n"
+    );
+    use std::os::unix::fs::PermissionsExt;
+    assert_ne!(
+        fs::metadata(installed.join("scripts/helper.sh"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o100,
+        0
+    );
+    assert_eq!(sync()["status"], "current");
+}
+
+#[test]
 fn persistent_skill_groups_reconcile_membership_without_overwriting_local_skills() {
     let fixture = tempfile::tempdir().unwrap();
     let sources = fixture.path().join("skills");

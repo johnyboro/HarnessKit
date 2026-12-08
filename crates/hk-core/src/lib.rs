@@ -15,6 +15,7 @@ pub mod repositories;
 pub mod sanitize;
 pub mod scanner;
 pub mod service;
+mod skill_package;
 pub mod skills_cli;
 pub mod store;
 pub mod updates;
