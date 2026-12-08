@@ -1,5 +1,12 @@
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    time::Duration,
+};
 
 fn environment(home: &Path, args: &[&str]) -> Value {
     let mut command = hk(home);
@@ -25,6 +32,15 @@ fn hk(home: &Path) -> Command {
         .env("GIT_COMMITTER_NAME", "HarnessKit Test")
         .env("GIT_COMMITTER_EMAIL", "hk@example.invalid");
     command
+}
+
+struct WatcherProcess(Child);
+
+impl Drop for WatcherProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 #[test]
@@ -173,6 +189,60 @@ fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
             .unwrap()
             .contains("\"medium\"")
     );
+
+    let mut watcher = WatcherProcess(
+        hk(&first)
+            .args([
+                "library",
+                "sync-codex-preference",
+                profile,
+                "--watch",
+                "--allow-publish",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = watcher.0.stdout.take().unwrap();
+    let (sender, events) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender
+                .send(serde_json::from_str::<Value>(&line).unwrap())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    assert_eq!(
+        events.recv_timeout(Duration::from_secs(10)).unwrap()["status"],
+        "current"
+    );
+    let replacement = first_config.with_extension("tmp");
+    fs::write(
+        &replacement,
+        format!("model_reasoning_effort = \"high\"\n{local_only}"),
+    )
+    .unwrap();
+    fs::rename(replacement, &first_config).unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        let report = events
+            .recv_timeout(Duration::from_secs(10).saturating_sub(start.elapsed()))
+            .unwrap();
+        if report["status"] == "published" {
+            break;
+        }
+    }
+    drop(watcher);
+    reader.join().unwrap();
+    assert!(
+        fs::read_to_string(&first_config)
+            .unwrap()
+            .contains("\"high\"")
+    );
+    assert_eq!(library(&second, &sync)["status"], "applied");
 
     git(&author, &["pull", "--ff-only", &url, "main"]);
     fs::write(&blob, "model_reasoning_effort = \"low\"\n").unwrap();

@@ -76,3 +76,20 @@ The implementation merges the one supported field while preserving the original 
 Two-node integration coverage exercises export, assignment, a pending missing root, manual and opt-in automatic publication, offline status/reconnect, direct Git changes, conflicting values, and rejection of an incoming permission setting. This increment supports one preference, rather than whole native configurations, and does not yet include persistent groups or arbitrary asset deployment.
 
 The shared web and desktop **Environments** page displays discovered roots and candidate assets separately from the last accepted Git revision and its desired assignments. Registered remote environments have unknown actual state. The page reads local state and does not fetch or change assignments; use Git and the CLI commands above to change and reconcile the library.
+
+On systemd-based hosts, the foreground watcher can run in a user unit such as `~/.config/systemd/user/harnesskit-codex.service`. Replace the executable path and profile UUID with your own:
+
+```ini
+[Unit]
+Description=HarnessKit Codex preference sync
+
+[Service]
+ExecStart=%h/.local/bin/hk library sync-codex-preference 3b28eadd-629f-45bc-9dcf-8fdab419ddb6 --watch
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target
+```
+
+Use the same account that owns the Codex config and can authenticate to the Git remote without a prompt. Add `--allow-publish` only for a node that should publish automatically. Containers can run the same foreground command without systemd. Stopping the watcher leaves the last native configuration in place.
