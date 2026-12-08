@@ -1,3 +1,4 @@
+use super::skill_groups::{SkillGroup, SkillSelection};
 use super::{DiscoveredRoot, EnvironmentIdentity, Harness, inventory::discover_at};
 use crate::{git, sanitize};
 use anyhow::{Context, Result, ensure};
@@ -35,6 +36,8 @@ pub struct LibraryManifest {
     pub profiles: BTreeMap<Uuid, ProfileDefinition>,
     #[serde(default)]
     pub environments: BTreeMap<Uuid, EnvironmentDefinition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skill_groups: BTreeMap<Uuid, SkillGroup>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -51,6 +54,8 @@ pub struct ProfileDefinition {
     /// Exact native relative paths; no globs or project paths.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub documents: BTreeMap<String, Option<SyncPolicy>>,
+    #[serde(default, skip_serializing_if = "SkillSelection::is_empty")]
+    pub skills: SkillSelection,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -81,6 +86,8 @@ pub struct EnvironmentDefinition {
     pub name: String,
     #[serde(default)]
     pub profiles: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "SkillSelection::is_empty")]
+    pub skills: SkillSelection,
 }
 
 impl LibraryManifest {
@@ -91,6 +98,15 @@ impl LibraryManifest {
             self.version
         );
         ensure!(!self.id.is_nil(), "Library ID cannot be nil");
+        for (id, group) in &self.skill_groups {
+            ensure!(
+                !id.is_nil() && !group.name.trim().is_empty(),
+                "Invalid skill group {id}"
+            );
+            for skill in &group.members {
+                skill.validate()?;
+            }
+        }
         for (id, profile) in &self.profiles {
             ensure!(
                 !id.is_nil() && !profile.name.trim().is_empty(),
@@ -113,6 +129,7 @@ impl LibraryManifest {
                 super::documents::document_kind(profile.harness, path)
                     .with_context(|| format!("Unsupported document in profile {id}"))?;
             }
+            profile.skills.validate(&self.skill_groups)?;
         }
         for (id, environment) in &self.environments {
             ensure!(
@@ -125,6 +142,7 @@ impl LibraryManifest {
                     "Environment {id} refers to unknown profile {profile}"
                 );
             }
+            environment.skills.validate(&self.skill_groups)?;
         }
         Ok(())
     }
@@ -314,7 +332,7 @@ impl Library {
     }
 }
 
-fn validate_remote(remote: &str) -> Result<()> {
+pub(super) fn validate_remote(remote: &str) -> Result<()> {
     let invalid = || {
         anyhow::anyhow!("Expected a transport URL without embedded credentials or query parameters")
     };

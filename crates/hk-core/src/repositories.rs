@@ -260,6 +260,70 @@ pub fn item_content(
     Ok(std::fs::read_to_string(skill_md)?)
 }
 
+/// Read a Markdown-only skill by its exact repository path. The current
+/// followed checkout is locked and the bytes come from a single Git revision,
+/// rather than from potentially modified or symlinked working-tree files.
+pub(crate) fn markdown_skill_at_path(
+    store: &Mutex<Store>,
+    cache_root: &Path,
+    repo_id: &str,
+    path: &str,
+) -> anyhow::Result<MarkdownSkill> {
+    let (_, checkout) = lock_repository(store, cache_root, repo_id)?;
+    let git_dir = checkout.dir.join(".git");
+    anyhow::ensure!(
+        std::fs::symlink_metadata(&checkout.dir)
+            .is_ok_and(|metadata| metadata.file_type().is_dir())
+            && std::fs::symlink_metadata(git_dir)
+                .is_ok_and(|metadata| metadata.file_type().is_dir()),
+        "Followed repository does not have a regular checkout"
+    );
+    let run = |args: &[&str]| git::run(Some(&checkout.dir), args);
+    let commit = run(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+    let tree = if path == "." {
+        commit.clone()
+    } else {
+        format!("{commit}:{path}")
+    };
+    let listing = match run(&["ls-tree", &tree]) {
+        Ok(listing) => listing,
+        Err(_) => return Ok(MarkdownSkill::Missing),
+    };
+    let Some(entry) = listing.lines().find(|line| line.ends_with("\tSKILL.md")) else {
+        return Ok(MarkdownSkill::Missing);
+    };
+    // At the repository root, permit common ancillary documentation but
+    // never treat sibling directories or executable files as part of this skill.
+    let includes_other_files = listing.lines().any(|line| {
+        !line.ends_with("\tSKILL.md")
+            && !(path == "."
+                && line.split_once('\t').is_some_and(|(mode, name)| {
+                    mode.starts_with("100644 blob ")
+                        && matches!(name, "README.md" | "LICENSE" | "LICENSE.md" | ".gitignore")
+                }))
+    });
+    if !entry.starts_with("100644 blob ") || includes_other_files {
+        return Ok(MarkdownSkill::BundleNeedsManualInstall);
+    }
+    let object = entry
+        .split_ascii_whitespace()
+        .nth(2)
+        .ok_or_else(|| anyhow::anyhow!("Invalid Git tree entry"))?;
+    let size: u64 = run(&["cat-file", "-s", object])?.parse()?;
+    anyhow::ensure!(size <= 1024 * 1024, "Skill Markdown is too large");
+    let content = String::from_utf8(git::run_bytes(
+        Some(&checkout.dir),
+        &["cat-file", "blob", object],
+    )?)?;
+    Ok(MarkdownSkill::Available { commit, content })
+}
+
+pub(crate) enum MarkdownSkill {
+    Missing,
+    BundleNeedsManualInstall,
+    Available { commit: String, content: String },
+}
+
 /// Stop tracking a repository and remove its checkout. Skills installed from
 /// it stay installed.
 pub fn delete_repository(store: &Mutex<Store>, cache_root: &Path, id: &str) -> Result<(), HkError> {

@@ -1,0 +1,523 @@
+use super::library::validate_remote;
+use super::native_file::{read_regular, replace, save_state};
+use super::{EnvironmentIdentity, Harness, Library, discover};
+use crate::auditor::{AuditInput, Auditor};
+use crate::models::{AuditFinding, ExtensionKind, Source, SourceOrigin};
+use crate::repositories::{self, MarkdownSkill};
+use crate::store::Store;
+use anyhow::{Context, Result, ensure};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillReference {
+    pub repository: String,
+    pub path: String,
+}
+
+impl SkillReference {
+    pub(super) fn validate(&self) -> Result<()> {
+        validate_remote(&self.repository)?;
+        ensure!(
+            self.path == "."
+                || self.path.split('/').all(|segment| {
+                    !matches!(segment, "" | "." | "..")
+                        && !segment.eq_ignore_ascii_case(".git")
+                        && segment.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                        })
+                }),
+            "Invalid repository-relative skill path"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillGroup {
+    pub name: String,
+    #[serde(default)]
+    pub members: BTreeSet<SkillReference>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillSelection {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub groups: BTreeSet<Uuid>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub include: BTreeSet<SkillReference>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub exclude: BTreeSet<SkillReference>,
+}
+
+impl SkillSelection {
+    pub(super) fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.include.is_empty() && self.exclude.is_empty()
+    }
+
+    pub(super) fn validate(&self, groups: &BTreeMap<Uuid, SkillGroup>) -> Result<()> {
+        for id in &self.groups {
+            ensure!(groups.contains_key(id), "Unknown skill group {id}");
+        }
+        for skill in self.include.iter().chain(&self.exclude) {
+            skill.validate()?;
+        }
+        Ok(())
+    }
+
+    fn desired<'a>(
+        &'a self,
+        groups: &'a BTreeMap<Uuid, SkillGroup>,
+    ) -> impl Iterator<Item = &'a SkillReference> {
+        self.include
+            .iter()
+            .chain(self.groups.iter().flat_map(|id| &groups[id].members))
+    }
+}
+
+fn effective_skills(
+    profile: &SkillSelection,
+    environment: &SkillSelection,
+    groups: &BTreeMap<Uuid, SkillGroup>,
+) -> BTreeSet<SkillReference> {
+    let mut desired: BTreeSet<_> = profile.desired(groups).cloned().collect();
+    desired.retain(|skill| !profile.exclude.contains(skill));
+    desired.extend(environment.desired(groups).cloned());
+    desired.retain(|skill| !environment.exclude.contains(skill));
+    desired
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkillGroupPlan {
+    pub revision: String,
+    pub profile: Uuid,
+    pub missing_root: bool,
+    pub shared_directory: bool,
+    pub items: Vec<SkillPlanItem>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillStatus {
+    MissingRoot,
+    RepositoryNotFollowed,
+    MissingSkill,
+    BundleNeedsManualInstall,
+    NeedsApproval,
+    DestinationConflict,
+    Current,
+    Installed,
+    Error,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkillPlanItem {
+    pub skill: SkillReference,
+    pub status: SkillStatus,
+    pub repository_revision: Option<String>,
+    pub sha256: Option<String>,
+    pub destination: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<AuditFinding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+pub enum SkillAction<'a> {
+    Plan,
+    Show(&'a SkillReference),
+    Approve(&'a SkillReference, &'a str),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ManagedSkill {
+    library: Uuid,
+    environment: Uuid,
+    skill: SkillReference,
+    sha256: String,
+    repository_revision: String,
+}
+
+struct SkillTarget {
+    root: PathBuf,
+    folders: &'static [&'static str],
+    shared: bool,
+}
+
+impl SkillTarget {
+    fn inspect(&self, name: &str, create: bool) -> Result<Option<PathBuf>> {
+        let mut path = self.root.clone();
+        for part in self.folders.iter().copied().chain(std::iter::once(name)) {
+            path.push(part);
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.file_type().is_dir() => {}
+                Ok(_) => anyhow::bail!(
+                    "Skill destination component is not a regular directory: {}",
+                    path.display()
+                ),
+                Err(error) if error.kind() == ErrorKind::NotFound && !create => return Ok(None),
+                Err(error) if error.kind() == ErrorKind::NotFound => fs::create_dir(&path)?,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(Some(path))
+    }
+
+    fn destination(&self, name: &str) -> PathBuf {
+        self.folders
+            .iter()
+            .fold(self.root.clone(), |path, part| path.join(part))
+            .join(name)
+            .join("SKILL.md")
+    }
+}
+
+fn target(
+    harness: Harness,
+    selector: &str,
+    native_profile: Option<&str>,
+) -> Result<Option<SkillTarget>> {
+    ensure!(
+        native_profile.is_none() || harness == Harness::Hermes,
+        "Only Hermes uses a named native profile here"
+    );
+    let native_profile = (harness == Harness::Hermes).then(|| native_profile.unwrap_or("default"));
+    let Some(root) = discover()?.into_iter().find(|root| {
+        root.selector.harness == harness
+            && root.selector.root == selector
+            && root.selector.native_profile.as_deref() == native_profile
+    }) else {
+        return Ok(None);
+    };
+    let (root, folders, shared): (PathBuf, &[&str], bool) = match harness {
+        Harness::Codex => (crate::home_dir(), &[".agents", "skills"], true),
+        Harness::Opencode => (root.path, &["skills"], false),
+        Harness::Hermes => (root.path, &["skills", "local"], false),
+    };
+    Ok(Some(SkillTarget {
+        root: dunce::canonicalize(root)?,
+        folders,
+        shared,
+    }))
+}
+
+fn digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+fn read_skill_name(text: &str) -> Result<String> {
+    let name = crate::scanner::parse_skill_frontmatter(text)
+        .map(|(name, _, _)| name)
+        .context("Skill front matter must contain a name")?;
+    // The same names may be installed on Windows, so reject device names and
+    // path characters as well as native traversal.
+    ensure!(
+        name.len() <= 80
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+        "Invalid skill installation name"
+    );
+    super::documents::document_kind(Harness::Opencode, &format!("agents/{name}.md"))?;
+    Ok(name)
+}
+
+impl Library {
+    pub fn skill_groups(
+        &self,
+        profile: Uuid,
+        selector: &str,
+        native_profile: Option<&str>,
+        action: SkillAction<'_>,
+    ) -> Result<SkillGroupPlan> {
+        let _lock = self.lock()?;
+        let snapshot = if matches!(action, SkillAction::Approve(_, _)) {
+            self.refresh_locked()?
+        } else {
+            self.status()?
+        };
+        let identity = EnvironmentIdentity::load(self.data_dir())?
+            .context("Initialize the local environment first")?;
+        let environment = snapshot
+            .manifest
+            .assigned_to(&identity)
+            .filter(|definition| definition.profiles.contains(&profile))
+            .context("Profile is not assigned to this environment")?;
+        let definition = &snapshot.manifest.profiles[&profile];
+        let skills = effective_skills(
+            &definition.skills,
+            &environment.skills,
+            &snapshot.manifest.skill_groups,
+        );
+        if let SkillAction::Show(skill) | SkillAction::Approve(skill, _) = &action {
+            ensure!(
+                skills.contains(skill),
+                "Skill is not assigned to this profile"
+            );
+        }
+        let target = target(definition.harness, selector, native_profile)?;
+        let store = Mutex::new(Store::open(&self.data_dir().join("metadata.db"))?);
+        let repositories = store.lock().list_repositories()?;
+        let mut plan = SkillGroupPlan {
+            revision: snapshot.revision,
+            profile,
+            missing_root: target.is_none(),
+            shared_directory: target.as_ref().is_some_and(|target| target.shared),
+            items: Vec::new(),
+        };
+        let mut approvals = None;
+        for skill in skills {
+            let mut item = SkillPlanItem {
+                skill: skill.clone(),
+                status: SkillStatus::MissingRoot,
+                repository_revision: None,
+                sha256: None,
+                destination: None,
+                content: None,
+                findings: Vec::new(),
+                error: None,
+            };
+            if let Some(target) = &target {
+                let repo = repositories
+                    .iter()
+                    .find(|repo| repo.url == skill.repository);
+                let context = SkillContext {
+                    store: &store,
+                    data_dir: self.data_dir(),
+                    target,
+                    library: snapshot.manifest.id,
+                    environment: identity.id,
+                };
+                match context.inspect(&mut item, repo.map(|repo| repo.id.as_str()), &action) {
+                    Ok(Some(approval)) => approvals = Some((plan.items.len(), approval)),
+                    Ok(None) => {}
+                    Err(error) => {
+                        item.status = SkillStatus::Error;
+                        item.error = Some(error.to_string());
+                    }
+                }
+            }
+            plan.items.push(item);
+        }
+        // Compare by case-insensitive spelling so plans do not disagree across
+        // case-sensitive and case-insensitive targets for a common name.
+        let mut destinations = BTreeMap::<String, usize>::new();
+        for item in &plan.items {
+            if let Some(path) = &item.destination {
+                *destinations
+                    .entry(path.to_string_lossy().to_lowercase())
+                    .or_default() += 1;
+            }
+        }
+        for item in &mut plan.items {
+            if let Some(path) = &item.destination
+                && destinations[&path.to_string_lossy().to_lowercase()] > 1
+            {
+                item.status = SkillStatus::DestinationConflict;
+            }
+        }
+        if let (Some((index, approval)), Some(target)) = (approvals, &target)
+            && matches!(
+                plan.items[index].status,
+                SkillStatus::NeedsApproval | SkillStatus::Current
+            )
+        {
+            let directory = target
+                .inspect(&approval.name, true)?
+                .context("Missing skill directory")?;
+            let path = directory.join("SKILL.md");
+            if approval.original.as_deref() != Some(&approval.content) {
+                ensure!(
+                    !directory.join("SKILL.md.disabled").exists(),
+                    "Destination has a disabled skill"
+                );
+                replace(&path, approval.original.as_deref(), &approval.content)?;
+                plan.items[index].status = SkillStatus::Installed;
+            }
+            save_state(&approval.state_path, &approval.managed)?;
+        }
+        Ok(plan)
+    }
+
+    /// Explicit local approval to follow a repository using the existing cache.
+    pub fn follow_skill_repository(&self, url: &str) -> Result<String> {
+        validate_remote(url)?;
+        fs::create_dir_all(self.data_dir())?;
+        let store = Mutex::new(Store::open(&self.data_dir().join("metadata.db"))?);
+        let id = repositories::add_repository(&store, &self.data_dir().join("repos"), url)?;
+        let url = store
+            .lock()
+            .get_repository(&id)?
+            .context("Followed repository disappeared")?
+            .url;
+        Ok(url)
+    }
+}
+
+struct SkillContext<'a> {
+    store: &'a Mutex<Store>,
+    data_dir: &'a Path,
+    target: &'a SkillTarget,
+    library: Uuid,
+    environment: Uuid,
+}
+
+struct Approval {
+    name: String,
+    original: Option<String>,
+    content: String,
+    managed: ManagedSkill,
+    state_path: PathBuf,
+}
+
+impl SkillContext<'_> {
+    fn inspect(
+        &self,
+        item: &mut SkillPlanItem,
+        repo_id: Option<&str>,
+        action: &SkillAction<'_>,
+    ) -> Result<Option<Approval>> {
+        let Some(repo_id) = repo_id else {
+            item.status = SkillStatus::RepositoryNotFollowed;
+            return Ok(None);
+        };
+        let (commit, content) = match repositories::markdown_skill_at_path(
+            self.store,
+            &self.data_dir.join("repos"),
+            repo_id,
+            &item.skill.path,
+        )? {
+            MarkdownSkill::Missing => {
+                item.status = SkillStatus::MissingSkill;
+                return Ok(None);
+            }
+            MarkdownSkill::BundleNeedsManualInstall => {
+                item.status = SkillStatus::BundleNeedsManualInstall;
+                return Ok(None);
+            }
+            MarkdownSkill::Available { commit, content } => (commit, content),
+        };
+        let name = read_skill_name(&content)?;
+        let hash = digest(&content);
+        item.repository_revision = Some(commit.clone());
+        item.sha256 = Some(hash.clone());
+        let destination = self.target.destination(&name);
+        item.destination = Some(destination.clone());
+        let existing_dir = self.target.inspect(&name, false)?;
+        let original = match &existing_dir {
+            Some(directory) => {
+                if fs::symlink_metadata(directory.join("SKILL.md.disabled")).is_ok() {
+                    item.status = SkillStatus::DestinationConflict;
+                    return Ok(None);
+                }
+                read_regular(&destination)?
+            }
+            None => None,
+        };
+        let key = Sha256::digest(destination.as_os_str().as_encoded_bytes());
+        let state_path = self.data_dir.join(format!("skill-{key:x}.json"));
+        let state: Option<ManagedSkill> = read_regular(&state_path)?
+            .map(|text| serde_json::from_str(&text))
+            .transpose()
+            .context("Invalid skill deployment state")?;
+        let owned = state.as_ref().is_some_and(|state| {
+            state.skill == item.skill
+                && state.library == self.library
+                && state.environment == self.environment
+        });
+        let matches = original.as_deref() == Some(&content);
+        let local_unchanged = owned
+            && state.as_ref().is_some_and(|state| {
+                original.as_deref().map(digest).as_deref() == Some(state.sha256.as_str())
+            });
+        item.status = if state.is_some() && !owned {
+            SkillStatus::DestinationConflict
+        } else if matches && owned {
+            SkillStatus::Current
+        } else if matches || (existing_dir.is_none() && state.is_none()) || local_unchanged {
+            SkillStatus::NeedsApproval
+        } else {
+            SkillStatus::DestinationConflict
+        };
+        if matches!(action, SkillAction::Show(skill) | SkillAction::Approve(skill, _) if **skill == item.skill)
+        {
+            let now = chrono::Utc::now();
+            item.findings = Auditor::new()
+                .audit(&AuditInput {
+                    extension_id: format!("{}:{}", item.skill.repository, item.skill.path),
+                    kind: ExtensionKind::Skill,
+                    name: name.clone(),
+                    content: content.clone(),
+                    raw_config: String::new(),
+                    source: Source {
+                        origin: SourceOrigin::Git,
+                        url: Some(item.skill.repository.clone()),
+                        version: None,
+                        commit_hash: Some(commit.clone()),
+                        from_manifest: false,
+                    },
+                    file_path: item.skill.path.clone(),
+                    mcp_command: None,
+                    mcp_args: vec![],
+                    mcp_env: Default::default(),
+                    installed_at: now,
+                    updated_at: now,
+                    permissions: vec![],
+                    cli_parent_id: None,
+                    cli_meta: None,
+                    child_permissions: vec![],
+                    pack: None,
+                })
+                .findings;
+        }
+        if matches!(action, SkillAction::Show(skill) if **skill == item.skill) {
+            item.content = Some(content);
+            return Ok(None);
+        }
+        if let SkillAction::Approve(skill, approved) = action
+            && **skill == item.skill
+        {
+            ensure!(
+                *approved == hash,
+                "Skill changed or does not match the reviewed SHA-256"
+            );
+            ensure!(
+                !crate::auditor::rules::contains_literal_secret(&content),
+                "Skill appears to contain a plaintext secret"
+            );
+            ensure!(
+                !content.contains('\0')
+                    && !content
+                        .lines()
+                        .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> ")),
+                "Skill contains binary data or merge markers"
+            );
+            return Ok(Some(Approval {
+                name,
+                original,
+                content,
+                managed: ManagedSkill {
+                    library: self.library,
+                    environment: self.environment,
+                    skill: item.skill.clone(),
+                    sha256: hash,
+                    repository_revision: commit,
+                },
+                state_path,
+            }));
+        }
+        Ok(None)
+    }
+}

@@ -166,6 +166,22 @@ enum LibraryCommand {
         #[arg(long)]
         publish_sha256: Option<String>,
     },
+    /// Follow a skill repository using HarnessKit's existing repository cache
+    FollowSkillRepository { remote: String },
+    /// Review persistent skill assignments or approve a specific skill revision
+    Skills {
+        profile: uuid::Uuid,
+        #[arg(long, default_value = "default")]
+        root: String,
+        #[arg(long)]
+        native_profile: Option<String>,
+        #[arg(long, requires = "skill_path")]
+        repository: Option<String>,
+        #[arg(long, requires = "repository")]
+        skill_path: Option<String>,
+        #[arg(long, requires = "repository")]
+        approve_sha256: Option<String>,
+    },
     /// Export a single allowlisted Codex preference as native TOML
     ExportCodexPreference {
         #[arg(long, default_value = "default")]
@@ -255,6 +271,38 @@ fn main() -> Result<()> {
             LibraryCommand::Connect { remote, branch } => library.connect(&remote, &branch)?,
             LibraryCommand::Status => library.status()?,
             LibraryCommand::Refresh => library.refresh()?,
+            LibraryCommand::FollowSkillRepository { remote } => {
+                println!("{}", library.follow_skill_repository(&remote)?);
+                return Ok(());
+            }
+            LibraryCommand::Skills {
+                profile,
+                root,
+                native_profile,
+                repository,
+                skill_path,
+                approve_sha256,
+            } => {
+                use hk_core::distributed::{SkillAction, SkillReference};
+                let skill = repository
+                    .zip(skill_path)
+                    .map(|(repository, path)| SkillReference { repository, path });
+                let action = match (skill.as_ref(), approve_sha256.as_deref()) {
+                    (Some(skill), Some(hash)) => SkillAction::Approve(skill, hash),
+                    (Some(skill), None) => SkillAction::Show(skill),
+                    (None, _) => SkillAction::Plan,
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&library.skill_groups(
+                        profile,
+                        &root,
+                        native_profile.as_deref(),
+                        action
+                    )?)?
+                );
+                return Ok(());
+            }
             LibraryCommand::Document {
                 profile,
                 path,

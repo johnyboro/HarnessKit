@@ -528,6 +528,133 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
 }
 
 #[test]
+fn persistent_skill_groups_reconcile_membership_without_overwriting_local_skills() {
+    let fixture = tempfile::tempdir().unwrap();
+    let sources = fixture.path().join("skills");
+    let author = fixture.path().join("author");
+    let home = fixture.path().join("node");
+    for path in [&sources, &author] {
+        fs::create_dir(path).unwrap();
+        git(path, &["init", "--initial-branch=main"]);
+    }
+    let first = "first/research";
+    let second = "second/research";
+    let first_text =
+        "---\nname: research\ndescription: Check sources.\n---\n\nUse a reference list.\n";
+    let second_text = "---\nname: different-research\ndescription: Check evidence.\n---\n\nUse primary evidence.\n";
+    for (path, text) in [(first, first_text), (second, second_text)] {
+        let directory = sources.join(path);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("SKILL.md"), text).unwrap();
+    }
+    git(&sources, &["add", "--all"]);
+    git(&sources, &["commit", "-m", "Two distinct skills"]);
+    let origin = format!("file://{}", sources.display());
+
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    let identity = environment(&home, &["init", "Node"]);
+    let profile = "36e9a00c-e15a-46c6-87de-c1641880544c";
+    let group = "2ebfb54c-e08b-4c63-99e9-eec88099fef5";
+    let environment_id = identity["id"].as_str().unwrap();
+    let skill = |path| json!({"repository": origin, "path": path});
+    let mut desired = json!({
+        "version": 1,
+        "id": "fd4471cc-9945-45da-8a8e-550cc8ba79d8",
+        "profiles": { (profile): { "harness": "codex", "name": "Research", "skills": {"groups": [group]} } },
+        "skill_groups": { (group): {"name": "Research", "members": [skill(first)]} },
+        "environments": { (environment_id): {"name": "Node", "profiles": [profile]} }
+    });
+    let manifest = author.join("harnesskit.json");
+    let commit = |value: &Value| {
+        fs::write(&manifest, value.to_string()).unwrap();
+        git(&author, &["add", "--all"]);
+        git(&author, &["commit", "-m", "Update skill assignments"]);
+    };
+    commit(&desired);
+    let library_url = format!("file://{}", author.display());
+    library(&home, &["connect", &library_url]);
+    let plan = || library(&home, &["skills", profile]);
+    assert_eq!(plan()["items"][0]["status"], "repository_not_followed");
+    let follow = hk(&home)
+        .args(["library", "follow-skill-repository", &origin])
+        .output()
+        .unwrap();
+    assert!(
+        follow.status.success(),
+        "{}",
+        String::from_utf8_lossy(&follow.stderr)
+    );
+    let review = library(
+        &home,
+        &[
+            "skills",
+            profile,
+            "--repository",
+            &origin,
+            "--skill-path",
+            first,
+        ],
+    );
+    assert_eq!(review["items"][0]["content"], first_text);
+    assert_eq!(review["shared_directory"], true);
+    let hash = review["items"][0]["sha256"].as_str().unwrap();
+    let destination = home.join(".agents/skills/research/SKILL.md");
+    assert!(!destination.exists());
+    let applied = library(
+        &home,
+        &[
+            "skills",
+            profile,
+            "--repository",
+            &origin,
+            "--skill-path",
+            first,
+            "--approve-sha256",
+            hash,
+        ],
+    );
+    assert_eq!(applied["items"][0]["status"], "installed");
+    assert_eq!(fs::read_to_string(&destination).unwrap(), first_text);
+    assert_eq!(plan()["items"][0]["status"], "current");
+
+    desired["environments"][environment_id]["skills"] = json!({"exclude": [skill(first)]});
+    desired["skill_groups"][group]["members"] = json!([skill(first), skill(second)]);
+    commit(&desired);
+    library(&home, &["refresh"]);
+    let updated = plan();
+    assert_eq!(updated["items"].as_array().unwrap().len(), 1);
+    assert_eq!(updated["items"][0]["skill"]["path"], second);
+    assert_eq!(updated["items"][0]["status"], "needs_approval");
+    assert_eq!(fs::read_to_string(&destination).unwrap(), first_text);
+
+    let occupied = home.join(".agents/skills/different-research");
+    fs::create_dir(&occupied).unwrap();
+    fs::write(occupied.join("SKILL.md"), "# My unmanaged skill\n").unwrap();
+    let attempted = library(
+        &home,
+        &[
+            "skills",
+            profile,
+            "--repository",
+            &origin,
+            "--skill-path",
+            second,
+            "--approve-sha256",
+            updated["items"][0]["sha256"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(attempted["items"][0]["status"], "destination_conflict");
+    assert_eq!(
+        fs::read_to_string(occupied.join("SKILL.md")).unwrap(),
+        "# My unmanaged skill\n"
+    );
+    assert_eq!(
+        fs::read_to_string(sources.join(first).join("SKILL.md")).unwrap(),
+        first_text
+    );
+}
+
+#[test]
 fn two_environments_have_independent_local_profiles_and_identities() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();

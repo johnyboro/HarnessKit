@@ -5,11 +5,13 @@ mod inventory;
 mod library;
 mod native_file;
 mod preferences;
+mod skill_groups;
 
 pub use documents::{DocumentAction, DocumentReport, DocumentReview};
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
 pub use library::{EnvironmentOverview, Library, LibrarySnapshot};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
+pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
