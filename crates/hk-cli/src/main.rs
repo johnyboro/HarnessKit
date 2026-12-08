@@ -210,12 +210,15 @@ enum LibraryCommand {
         root: String,
         #[arg(long)]
         native_profile: Option<String>,
-        #[arg(long, value_enum, conflicts_with_all = ["apply_sha256", "publish_sha256"])]
+        #[arg(long, value_enum, conflicts_with_all = ["apply_sha256", "publish_sha256", "apply_merge_sha256"])]
         show: Option<DocumentSide>,
         #[arg(long, conflicts_with = "publish_sha256")]
         apply_sha256: Option<String>,
         #[arg(long)]
         publish_sha256: Option<String>,
+        /// Deploy the exact clean three-way merge previously shown by --show merge
+        #[arg(long, conflicts_with_all = ["apply_sha256", "publish_sha256"])]
+        apply_merge_sha256: Option<String>,
     },
     /// Follow a skill repository using HarnessKit's existing repository cache
     FollowSkillRepository { remote: String },
@@ -267,6 +270,7 @@ enum LibraryCommand {
 enum DocumentSide {
     Local,
     Incoming,
+    Merge,
 }
 
 fn main() -> Result<()> {
@@ -446,16 +450,26 @@ fn main() -> Result<()> {
                 show,
                 apply_sha256,
                 publish_sha256,
+                apply_merge_sha256,
             } => {
                 use hk_core::distributed::{DocumentAction, DocumentReview};
-                let action = match (show, apply_sha256.as_deref(), publish_sha256.as_deref()) {
-                    (_, Some(hash), _) => DocumentAction::Apply(hash),
-                    (_, _, Some(hash)) => DocumentAction::Publish(hash),
-                    (Some(DocumentSide::Local), _, _) => {
+                let action = match (
+                    show,
+                    apply_sha256.as_deref(),
+                    publish_sha256.as_deref(),
+                    apply_merge_sha256.as_deref(),
+                ) {
+                    (_, Some(hash), _, _) => DocumentAction::Apply(hash),
+                    (_, _, Some(hash), _) => DocumentAction::Publish(hash),
+                    (_, _, _, Some(hash)) => DocumentAction::ApplyMerge(hash),
+                    (Some(DocumentSide::Local), _, _, _) => {
                         DocumentAction::Review(DocumentReview::Local)
                     }
-                    (Some(DocumentSide::Incoming), _, _) => {
+                    (Some(DocumentSide::Incoming), _, _, _) => {
                         DocumentAction::Review(DocumentReview::Incoming)
+                    }
+                    (Some(DocumentSide::Merge), _, _, _) => {
+                        DocumentAction::Review(DocumentReview::Merge)
                     }
                     _ => DocumentAction::Review(DocumentReview::Summary),
                 };

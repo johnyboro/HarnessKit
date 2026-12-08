@@ -68,5 +68,7 @@
   "saveBinding": "Save local binding",
   "syncNow": "Sync now",
   "pendingBinding": "Choose a local root before syncing this profile.",
-  "publishTrustRequired": "Automatic publication requires local permission"
+  "publishTrustRequired": "Automatic publication requires local permission",
+  "reviewMerge": "Preview three-way merge",
+  "applyMerge": "Apply reviewed merge"
 }

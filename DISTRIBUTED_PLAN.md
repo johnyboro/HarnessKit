@@ -127,6 +127,8 @@ By default the command reports status and hashes without printing document conte
 
 On the local environment's **Environments** page, **Review tracked documents** offers the same workflow for matching discovered roots. View the local or incoming content before publishing or applying it; the server uses that exact content digest. In web mode these operations require token authentication, and document responses are marked `no-store`.
 
+When instructions diverge on both sides, **Preview three-way merge** uses the last applied Git revision as the common ancestor. The CLI equivalent is `hk library document <profile-uuid> <instruction-path> --show merge`; use `--apply-merge-sha256 <merge_sha256>` to deploy the reviewed merge. A clean merge preserves both edits and records the incoming version as the baseline, so the combined local edit still follows the chosen publication mode. Overlapping changes leave both versions intact and never write Git conflict markers into the native file.
+
 Standalone Codex hooks accept supported native command-hook groups only. Trust or one-off approval is local to the node. Syncing the file does not run its commands or alter the harness's hook-enablement settings.
 
 ### Remote MCP settings

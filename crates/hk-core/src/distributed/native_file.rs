@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 
-const MAX_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 1024 * 1024;
 
 pub(super) fn read_regular(path: &Path) -> Result<Option<String>> {
     let metadata = match fs::symlink_metadata(path) {

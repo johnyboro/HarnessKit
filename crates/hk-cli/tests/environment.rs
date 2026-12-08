@@ -554,9 +554,61 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         }
     }
 
-    // Neither a remote withdrawal nor a concurrent edit may replace the native copy.
     git(&author, &["pull", "--ff-only", &url, "main"]);
     let remote_soul = author.join(format!("profiles/{hermes}/SOUL.md"));
+    let updated_intro = format!("<!-- Shared revision -->\n{soul}");
+    fs::write(&remote_soul, &updated_intro).unwrap();
+    let local_note = soul.replace("Use primary sources.", "Prefer primary sources.");
+    fs::write(second_profile.join("SOUL.md"), &local_note).unwrap();
+    git(&author, &["add", "--all"]);
+    git(&author, &["commit", "-m", "Update the introduction only"]);
+    git(&author, &["push", &url, "main"]);
+    library(&second, &["refresh"]);
+    let merge = library(
+        &second,
+        &[
+            "document",
+            hermes,
+            "SOUL.md",
+            "--native-profile",
+            "work",
+            "--show",
+            "merge",
+        ],
+    );
+    assert_eq!(merge["status"], "merge_ready");
+    let content = merge["content"].as_str().unwrap();
+    assert!(content.contains("Shared revision") && content.contains("Prefer primary sources."));
+    assert_eq!(
+        fs::read_to_string(second_profile.join("SOUL.md")).unwrap(),
+        local_note
+    );
+    let merged = library(
+        &second,
+        &[
+            "document",
+            hermes,
+            "SOUL.md",
+            "--native-profile",
+            "work",
+            "--apply-merge-sha256",
+            merge["merge_sha256"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(merged["status"], "merged");
+    assert_eq!(
+        fs::read_to_string(second_profile.join("SOUL.md")).unwrap(),
+        content
+    );
+    assert_eq!(
+        library(
+            &second,
+            &["document", hermes, "SOUL.md", "--native-profile", "work"]
+        )["status"],
+        "local_change"
+    );
+
+    // Neither a remote withdrawal nor overlapping edits may replace the native copy.
     fs::write(&remote_soul, "# New remote instructions\n").unwrap();
     fs::write(second_profile.join("SOUL.md"), "# Local edit\n").unwrap();
     git(&author, &["add", "--all"]);
@@ -570,6 +622,20 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         )["status"],
         "conflict"
     );
+    let conflicted_merge = library(
+        &second,
+        &[
+            "document",
+            hermes,
+            "SOUL.md",
+            "--native-profile",
+            "work",
+            "--show",
+            "merge",
+        ],
+    );
+    assert_eq!(conflicted_merge["status"], "conflict");
+    assert!(conflicted_merge.get("content").is_none());
     git(&author, &["rm", &format!("profiles/{hermes}/SOUL.md")]);
     git(&author, &["commit", "-m", "Withdraw instructions"]);
     git(&author, &["push", &url, "main"]);

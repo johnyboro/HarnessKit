@@ -11,13 +11,22 @@ type DocumentChoice = {
   nativeProfile: string | null;
 };
 
-type Action = "summary" | "show_local" | "show_incoming" | "apply" | "publish";
+type Action =
+  | "summary"
+  | "show_local"
+  | "show_incoming"
+  | "show_merge"
+  | "apply"
+  | "apply_merge"
+  | "publish";
 
 type Report = {
   status: string;
   policy: string;
   local_sha256: string | null;
   incoming_sha256: string | null;
+  merge_sha256?: string;
+  asset?: { kind: string };
   content?: string;
 };
 
@@ -115,6 +124,16 @@ export function DocumentReview({ choices }: { choices: DocumentChoice[] }) {
           >
             {t("reviewIncoming")}
           </button>
+          {report?.status === "conflict" &&
+            report.asset?.kind === "instructions" && (
+              <button
+                type="button"
+                className={button}
+                onClick={() => void run("show_merge")}
+              >
+                {t("reviewMerge")}
+              </button>
+            )}
         </div>
         {report && (
           <div className="space-y-2" aria-live="polite">
@@ -149,6 +168,17 @@ export function DocumentReview({ choices }: { choices: DocumentChoice[] }) {
                 {t("publishReviewed")}
               </button>
             )}
+            {reviewedSide === "show_merge" &&
+              report.status === "merge_ready" &&
+              report.merge_sha256 && (
+                <button
+                  type="button"
+                  className={button}
+                  onClick={() => void run("apply_merge", report.merge_sha256)}
+                >
+                  {t("applyMerge")}
+                </button>
+              )}
           </div>
         )}
       </fieldset>

@@ -2,7 +2,7 @@
 //! Free-form publication and sensitive deployment require local authorization.
 
 use super::library::SyncPolicy;
-use super::native_file::{read_regular, replace, save_state, validate_portable_slug};
+use super::native_file::{MAX_BYTES, read_regular, replace, save_state, validate_portable_slug};
 use super::remote_mcp::{self, NativeMcp};
 use super::{AssetIdentity, AssetKind, EnvironmentIdentity, Harness, Library, discover};
 use anyhow::{Context, Result, bail, ensure};
@@ -205,6 +205,8 @@ pub enum DocumentStatus {
     ReadyToApply,
     NeedsTrust,
     NeedsReview,
+    MergeReady,
+    Merged,
     LocalChange,
     Conflict,
     Withdrawn,
@@ -215,6 +217,7 @@ pub enum DocumentStatus {
 pub enum DocumentAction<'a> {
     Review(DocumentReview),
     Apply(&'a str),
+    ApplyMerge(&'a str),
     Publish(&'a str),
     Reconcile {
         trusted_download: bool,
@@ -226,6 +229,7 @@ pub enum DocumentReview {
     Summary,
     Local,
     Incoming,
+    Merge,
 }
 
 #[derive(Deserialize)]
@@ -244,7 +248,9 @@ enum DocumentRequestAction {
     Summary,
     ShowLocal,
     ShowIncoming,
+    ShowMerge,
     Apply { sha256: String },
+    ApplyMerge { sha256: String },
     Publish { sha256: String },
 }
 
@@ -256,6 +262,8 @@ pub struct DocumentReport {
     pub local_sha256: Option<String>,
     pub incoming_sha256: Option<String>,
     pub base_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -274,6 +282,36 @@ struct Deployment {
 
 fn sha256(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+fn clean_three_way(local: &str, base: &str, incoming: &str) -> Result<Option<String>> {
+    let staging = tempfile::tempdir()?;
+    let write = |name, contents| -> Result<_> {
+        let path = staging.path().join(name);
+        fs::write(&path, contents)?;
+        Ok(path)
+    };
+    let files = [
+        write("local", local)?,
+        write("base", base)?,
+        write("incoming", incoming)?,
+    ];
+    let mut args = vec!["merge-file", "--stdout", "--"];
+    for file in &files {
+        args.push(file.to_str().context("Merge staging path is not UTF-8")?);
+    }
+    let Ok(output) = crate::git::run_bytes(None, &args) else {
+        // Git emits conflict markers only to its temporary output. Discard
+        // that output, keeping the native and committed versions untouched.
+        return Ok(None);
+    };
+    ensure!(
+        output.len() <= MAX_BYTES,
+        "Merged native document is too large"
+    );
+    Ok(Some(
+        String::from_utf8(output).context("Merged native document is not UTF-8")?,
+    ))
 }
 
 /// Check the one optional child directory without following a symlink.
@@ -316,7 +354,9 @@ impl Library {
             DocumentRequestAction::Summary => DocumentAction::Review(DocumentReview::Summary),
             DocumentRequestAction::ShowLocal => DocumentAction::Review(DocumentReview::Local),
             DocumentRequestAction::ShowIncoming => DocumentAction::Review(DocumentReview::Incoming),
+            DocumentRequestAction::ShowMerge => DocumentAction::Review(DocumentReview::Merge),
             DocumentRequestAction::Apply { sha256 } => DocumentAction::Apply(sha256),
+            DocumentRequestAction::ApplyMerge { sha256 } => DocumentAction::ApplyMerge(sha256),
             DocumentRequestAction::Publish { sha256 } => DocumentAction::Publish(sha256),
         };
         self.document(
@@ -371,6 +411,7 @@ impl Library {
             local_sha256: None,
             incoming_sha256: None,
             base_sha256: None,
+            merge_sha256: None,
             content: None,
             automatic_publication_needs_trust: false,
             policy,
@@ -447,18 +488,44 @@ impl Library {
             .map(|contents| serde_json::from_str(&contents))
             .transpose()
             .context("Invalid deployment state")?;
-        if let Some(state) = state {
+        if let Some(state) = &state {
             ensure!(
                 state.asset == report.asset && state.environment == identity.id,
                 "This file is already managed by another environment, library, or profile"
             );
-            report.base_sha256 = Some(state.sha256);
+            report.base_sha256 = Some(state.sha256.clone());
         }
         report.status = document_status(
             report.local_sha256.as_deref(),
             report.base_sha256.as_deref(),
             incoming_comparison.as_deref(),
         );
+        let mut merged = None;
+        if matches!(
+            action,
+            DocumentAction::Review(DocumentReview::Merge) | DocumentAction::ApplyMerge(_)
+        ) {
+            ensure!(
+                kind == AssetKind::Instructions,
+                "Three-way merge is available only for instruction files"
+            );
+            if report.status == DocumentStatus::Conflict
+                && let (Some(state), Some(local), Some(incoming)) =
+                    (state.as_ref(), local.as_deref(), incoming.as_deref())
+                && let Some(base) = self.read_document(&state.revision, &repository_path)?
+                && sha256(&base) == state.sha256
+                && let Some(result) = clean_three_way(local, &base, incoming)?
+            {
+                validate_document(definition.harness, kind, &result)?;
+                report.merge_sha256 = Some(sha256(&result));
+                report.status = DocumentStatus::MergeReady;
+                if matches!(action, DocumentAction::Review(DocumentReview::Merge)) {
+                    report.content = Some(result);
+                } else {
+                    merged = Some(result);
+                }
+            }
+        }
         let safe_to_download = kind == AssetKind::Instructions;
         if let DocumentAction::Reconcile {
             trusted_download,
@@ -495,6 +562,20 @@ impl Library {
             }
         }
         let accepted = match action {
+            DocumentAction::ApplyMerge(hash) if report.status == DocumentStatus::MergeReady => {
+                ensure!(
+                    report.merge_sha256.as_deref() == Some(hash),
+                    "Merged document changed since review"
+                );
+                let merged = merged.as_deref().context("No clean merge result")?;
+                ensure_parent(&root, &path, true)?;
+                replace(&path, local.as_deref(), merged)?;
+                report.status = DocumentStatus::Merged;
+                report.local_sha256 = report.merge_sha256.clone();
+                // The merged local edit stays pending relative to the remote
+                // content, so Manual sync still needs publication approval.
+                incoming_comparison.context("Missing remote baseline for merge")?
+            }
             DocumentAction::Apply(_) | DocumentAction::Reconcile { .. }
                 if matches!(
                     report.status,
