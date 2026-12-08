@@ -1,8 +1,8 @@
-//! Whole-document sync for explicitly selected native Markdown files.
+//! Whole-document sync for explicitly selected native configuration assets.
 //! Free-form content always requires a local, byte-specific approval.
 
 use super::library::SyncPolicy;
-use super::native_file::{read_regular, replace, save_state};
+use super::native_file::{read_regular, replace, save_state, validate_portable_slug};
 use super::{AssetIdentity, AssetKind, EnvironmentIdentity, Harness, Library, discover};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -17,35 +17,34 @@ pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
         (Harness::Codex, "AGENTS.md" | "AGENTS.override.md")
         | (Harness::Opencode, "AGENTS.md")
         | (Harness::Hermes, "SOUL.md") => Ok(AssetKind::Instructions),
-        (Harness::Opencode, path) => {
-            let stem = path
-                .strip_prefix("agents/")
-                .or_else(|| path.strip_prefix("agent/"))
-                .and_then(|filename| filename.strip_suffix(".md"))
-                .context("Expected an OpenCode agent Markdown path")?;
-            ensure!(
-                !stem.is_empty()
-                    && stem.len() <= 100
-                    && stem
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
-                "OpenCode agent filenames must use letters, numbers, dashes, or underscores"
-            );
-            let upper = stem.to_ascii_uppercase();
-            let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str())
-                || ["COM", "LPT"].iter().any(|prefix| {
-                    upper.strip_prefix(prefix).is_some_and(|suffix| {
-                        suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit()
-                    })
-                });
-            ensure!(!reserved, "Reserved native filename");
+        (Harness::Codex, path) => {
+            validate_document_path(path, &["agents/"], ".toml")?;
             Ok(AssetKind::CustomAgent)
         }
-        _ => bail!("Unsupported native instruction path"),
+        (Harness::Opencode, path)
+            if path.starts_with("command/") || path.starts_with("commands/") =>
+        {
+            validate_document_path(path, &["commands/", "command/"], ".md")?;
+            Ok(AssetKind::Command)
+        }
+        (Harness::Opencode, path) => {
+            validate_document_path(path, &["agents/", "agent/"], ".md")?;
+            Ok(AssetKind::CustomAgent)
+        }
+        _ => bail!("Unsupported native document path"),
     }
 }
 
-fn validate_document(kind: AssetKind, text: &str) -> Result<()> {
+fn validate_document_path(path: &str, prefixes: &[&str], suffix: &str) -> Result<()> {
+    let stem = prefixes
+        .iter()
+        .find_map(|prefix| path.strip_prefix(prefix))
+        .and_then(|filename| filename.strip_suffix(suffix))
+        .context("Unsupported native document path")?;
+    validate_portable_slug(stem, 100)
+}
+
+fn validate_document(harness: Harness, kind: AssetKind, text: &str) -> Result<()> {
     ensure!(
         !text.contains('\0')
             && !text
@@ -57,12 +56,25 @@ fn validate_document(kind: AssetKind, text: &str) -> Result<()> {
         !crate::auditor::rules::contains_literal_secret(text),
         "Document appears to contain a plaintext secret"
     );
-    if kind == AssetKind::CustomAgent {
+    if kind == AssetKind::CustomAgent && harness == Harness::Codex {
+        let fields: toml::Table =
+            toml::from_str(text).map_err(|_| anyhow::anyhow!("Invalid Codex agent TOML"))?;
+        for field in ["name", "description", "developer_instructions"] {
+            ensure!(
+                fields
+                    .get(field)
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty()),
+                "Codex agent requires {field}"
+            );
+        }
+        return Ok(());
+    }
+    if kind == AssetKind::CustomAgent
+        || (kind == AssetKind::Command && text.lines().next() == Some("---"))
+    {
         let mut lines = text.lines();
-        ensure!(
-            lines.next() == Some("---"),
-            "Agent must begin with YAML front matter"
-        );
+        ensure!(lines.next() == Some("---"), "Expected YAML front matter");
         let mut front_matter = String::new();
         loop {
             match lines.next() {
@@ -71,16 +83,17 @@ fn validate_document(kind: AssetKind, text: &str) -> Result<()> {
                     front_matter.push_str(line);
                     front_matter.push('\n');
                 }
-                None => bail!("Unclosed agent front matter"),
+                None => bail!("Unclosed YAML front matter"),
             }
         }
         let fields: serde_yaml::Mapping = serde_yaml::from_str(&front_matter)
-            .map_err(|_| anyhow::anyhow!("Invalid agent YAML front matter"))?;
+            .map_err(|_| anyhow::anyhow!("Invalid YAML front matter"))?;
         ensure!(
-            fields
-                .get("description")
-                .and_then(serde_yaml::Value::as_str)
-                .is_some_and(|description| !description.trim().is_empty()),
+            kind == AssetKind::Command
+                || fields
+                    .get("description")
+                    .and_then(serde_yaml::Value::as_str)
+                    .is_some_and(|description| !description.trim().is_empty()),
             "Agent front matter requires a description"
         );
     }
@@ -291,7 +304,7 @@ impl Library {
                     "Incoming document changed or does not match the reviewed SHA-256"
                 );
                 let incoming = incoming.as_deref().context("Missing incoming document")?;
-                validate_document(kind, incoming)?;
+                validate_document(definition.harness, kind, incoming)?;
                 if report.status == DocumentStatus::ReadyToApply {
                     ensure_parent(&root, &path, true)?;
                     replace(&path, local.as_deref(), incoming)?;
@@ -307,7 +320,7 @@ impl Library {
                 let local = local
                     .as_deref()
                     .context("Publishing a deleted document is unsupported")?;
-                validate_document(kind, local)?;
+                validate_document(definition.harness, kind, local)?;
                 report.revision = self.publish_asset(
                     &report.revision,
                     &repository_path,
@@ -340,6 +353,14 @@ mod tests {
     fn document_paths_are_harness_specific_and_portable() {
         assert!(document_kind(Harness::Hermes, "SOUL.md").is_ok());
         assert!(document_kind(Harness::Opencode, "agents/research.md").is_ok());
+        assert_eq!(
+            document_kind(Harness::Codex, "agents/research.toml").unwrap(),
+            AssetKind::CustomAgent
+        );
+        assert_eq!(
+            document_kind(Harness::Opencode, "commands/review.md").unwrap(),
+            AssetKind::Command
+        );
         for path in [
             "agents/../AGENTS.md",
             "agent/NUL.md",
@@ -356,6 +377,7 @@ mod tests {
     fn refuses_invalid_front_matter_and_merge_markers() {
         assert!(
             validate_document(
+                Harness::Opencode,
                 AssetKind::CustomAgent,
                 "---\ndescription: Tests\n---\nBody\n"
             )
@@ -363,12 +385,48 @@ mod tests {
         );
         assert!(
             validate_document(
+                Harness::Opencode,
                 AssetKind::CustomAgent,
                 "---\ndescription: [unfinished\n---\nBody"
             )
             .is_err()
         );
-        assert!(validate_document(AssetKind::Instructions, "<<<<<<< HEAD\nBody").is_err());
-        assert!(validate_document(AssetKind::Instructions, "-----BEGIN PRIVATE KEY-----").is_err());
+        assert!(
+            validate_document(
+                Harness::Hermes,
+                AssetKind::Instructions,
+                "<<<<<<< HEAD\nBody"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_document(
+                Harness::Hermes,
+                AssetKind::Instructions,
+                "-----BEGIN PRIVATE KEY-----"
+            )
+            .is_err()
+        );
+        assert!(validate_document(
+            Harness::Codex,
+            AssetKind::CustomAgent,
+            "name = \"research\"\ndescription = \"Find sources\"\ndeveloper_instructions = \"Cite references\"\n",
+        ).is_ok());
+        assert!(
+            validate_document(
+                Harness::Codex,
+                AssetKind::CustomAgent,
+                "name = \"research\""
+            )
+            .is_err()
+        );
+        assert!(
+            validate_document(
+                Harness::Opencode,
+                AssetKind::Command,
+                "Review the current changes."
+            )
+            .is_ok()
+        );
     }
 }

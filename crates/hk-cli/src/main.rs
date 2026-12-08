@@ -161,7 +161,7 @@ enum LibraryCommand {
         #[arg(long = "skill-group")]
         skill_groups: Vec<uuid::Uuid>,
     },
-    /// Review or authorize a tracked Markdown instruction file or agent definition
+    /// Review or authorize a tracked native instruction, agent, or command file
     Document {
         profile: uuid::Uuid,
         path: String,

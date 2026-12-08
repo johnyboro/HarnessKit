@@ -1,5 +1,5 @@
 use super::library::validate_remote;
-use super::native_file::{read_regular, replace, save_state};
+use super::native_file::{read_regular, replace, save_state, validate_portable_slug};
 use super::{EnvironmentIdentity, Harness, Library, discover};
 use crate::auditor::{AuditInput, Auditor};
 use crate::models::{AuditFinding, ExtensionKind, Source, SourceOrigin};
@@ -221,16 +221,7 @@ fn read_skill_name(text: &str) -> Result<String> {
     let name = crate::scanner::parse_skill_frontmatter(text)
         .map(|(name, _, _)| name)
         .context("Skill front matter must contain a name")?;
-    // The same names may be installed on Windows, so reject device names and
-    // path characters as well as native traversal.
-    ensure!(
-        name.len() <= 80
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
-        "Invalid skill installation name"
-    );
-    super::documents::document_kind(Harness::Opencode, &format!("agents/{name}.md"))?;
+    validate_portable_slug(&name, 80).context("Invalid skill installation name")?;
     Ok(name)
 }
 

@@ -96,7 +96,7 @@ Use the same account that owns the Codex config and can authenticate to the Git 
 
 ## Tracked native documents
 
-Profiles can declare exact native document paths in `documents` (for example `"documents": {"SOUL.md": null}`). A null policy inherits the profile or library policy. Supported paths are Hermes `SOUL.md`, Codex `AGENTS.md` and `AGENTS.override.md`, and OpenCode `AGENTS.md` and individual files in `agents/` or `agent/`. Repository blobs live at `profiles/<profile-uuid>/<native-relative-path>`, keeping their Markdown and front matter intact. Named Hermes profiles are selected locally using `--native-profile`; different local names can bind to the same shared profile.
+Profiles can declare exact native document paths in `documents` (for example `"documents": {"SOUL.md": null}`). A null policy inherits the profile or library policy. Supported paths are Hermes `SOUL.md`; Codex `AGENTS.md`, `AGENTS.override.md`, and `agents/*.toml`; and OpenCode `AGENTS.md`, Markdown agents in `agents/` or `agent/`, and Markdown commands in `commands/` or `command/`. Repository blobs live at `profiles/<profile-uuid>/<native-relative-path>`, keeping their native formatting intact. Named Hermes profiles are selected locally using `--native-profile`; different local names can bind to the same shared profile.
 
 ```sh
 hk library document <profile-uuid> SOUL.md --native-profile research --show local
@@ -106,7 +106,7 @@ hk library document <profile-uuid> SOUL.md --native-profile work --show incoming
 hk library document <profile-uuid> SOUL.md --native-profile work --apply-sha256 <incoming_sha256>
 ```
 
-By default the command reports status and hashes without printing document contents. Review the full selected document before approving its digest. Free-form documents require this explicit local approval regardless of automatic policy: their contents can change behavior or contain private text. The publication check blocks recognizable literal credentials as an additional safeguard. Incoming agent documents must have valid YAML front matter with a description, and unresolved merge markers are rejected. Git removal withdraws the desired document without deleting the native copy; conflicts preserve both versions.
+By default the command reports status and hashes without printing document contents. Review the full selected document before approving its digest. Free-form documents require this explicit local approval regardless of automatic policy: their contents can change behavior or contain private text. The publication check blocks recognizable literal credentials as an additional safeguard. Incoming Codex agents must contain valid TOML and the native name, description, and instructions; OpenCode agents must have valid YAML front matter with a description. OpenCode command front matter, if present, must also parse as YAML. Unresolved merge markers are rejected. Git removal withdraws the desired document without deleting the native copy; conflicts preserve both versions.
 
 ## Persistent skill groups
 

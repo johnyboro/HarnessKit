@@ -56,3 +56,23 @@ pub(super) fn save_state(path: &Path, state: &impl Serialize) -> Result<()> {
     pending.persist(path)?;
     Ok(())
 }
+
+pub(super) fn validate_portable_slug(name: &str, max_len: usize) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name.len() <= max_len
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+        "Expected a name using letters, numbers, dashes, or underscores"
+    );
+    let upper = name.to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str())
+        || ["COM", "LPT"].iter().any(|prefix| {
+            upper
+                .strip_prefix(prefix)
+                .is_some_and(|suffix| suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit())
+        });
+    ensure!(!reserved, "Reserved native filename");
+    Ok(())
+}
