@@ -7,7 +7,7 @@ mod native_file;
 mod preferences;
 mod skill_groups;
 
-pub use documents::{DocumentAction, DocumentReport, DocumentReview};
+pub use documents::{DocumentAction, DocumentReport, DocumentRequest, DocumentReview};
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
 pub use library::{EnvironmentAssignments, EnvironmentOverview, Library, LibrarySnapshot};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
@@ -42,6 +42,7 @@ pub enum AssetKind {
     Instructions,
     CustomAgent,
     Command,
+    Hook,
 }
 
 /// Shared identity, independent of a machine's root name and absolute paths.

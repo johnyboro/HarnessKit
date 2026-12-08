@@ -112,6 +112,19 @@ async fn unauthenticated_web_mode_cannot_publish_environment_assignments() {
 }
 
 #[tokio::test]
+async fn unauthenticated_web_mode_cannot_read_native_document_content() {
+    let (mut state, _tmp) = test_state();
+    state.token = None;
+    let response = hk_web::router::build_router(state).oneshot(
+        Request::post("/api/review_library_document")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"profile":"00000000-0000-0000-0000-000000000001","path":"SOUL.md","root":"default","action":{"kind":"show_local"}}"#))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn list_extensions_returns_array() {
     let (state, _tmp) = test_state();
     let app = hk_web::router::build_router(state);

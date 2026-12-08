@@ -1,12 +1,20 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { DocumentReview } from "@/components/environments/document-review";
 import { transport } from "@/lib/transport";
 
 type LibrarySnapshot = {
   revision: string;
   manifest: {
-    profiles: Record<string, { name: string; harness: string }>;
+    profiles: Record<
+      string,
+      {
+        name: string;
+        harness: string;
+        documents?: Record<string, string | null>;
+      }
+    >;
     environments: Record<string, EnvironmentDefinition>;
     skill_groups?: Record<string, { name: string }>;
   };
@@ -159,6 +167,29 @@ export default function EnvironmentsPage() {
     ids[0] ||
     "";
   const environment = environments[selectedId];
+  const documents =
+    library && overview && selectedId === overview.local?.id
+      ? Array.from(new Set(environment.profiles)).flatMap((id) => {
+          const profile = library.manifest.profiles[id];
+          return overview.roots
+            .filter(({ selector }) => selector.harness === profile.harness)
+            .flatMap(({ selector }) =>
+              Object.keys(profile.documents ?? {}).map((path) => ({
+                id: JSON.stringify([
+                  id,
+                  path,
+                  selector.root,
+                  selector.native_profile,
+                ]),
+                profile: id,
+                profileName: profile.name,
+                path,
+                root: selector.root,
+                nativeProfile: selector.native_profile,
+              })),
+            );
+        })
+      : [];
 
   return (
     <div className="space-y-5 p-6">
@@ -283,6 +314,10 @@ export default function EnvironmentsPage() {
                             current && { ...current, library: updated },
                         )
                       }
+                    />
+                    <DocumentReview
+                      key={`${selectedId}:${library.revision}`}
+                      choices={documents}
                     />
                   </>
                 )}

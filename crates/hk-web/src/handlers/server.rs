@@ -1,7 +1,11 @@
 use axum::Json;
 use axum::extract::State;
+use axum::http::header;
 use hk_core::HkError;
-use hk_core::distributed::{EnvironmentAssignments, EnvironmentOverview, Library, LibrarySnapshot};
+use hk_core::distributed::{
+    DocumentReport, DocumentRequest, EnvironmentAssignments, EnvironmentOverview, Library,
+    LibrarySnapshot,
+};
 use serde::Serialize;
 
 use crate::router::{ApiError, blocking};
@@ -41,4 +45,28 @@ pub async fn update_environment_assignments(
         ));
     }
     blocking(move || Library::new(state.home.join(".harnesskit")).update_assignments(change)).await
+}
+
+pub async fn review_library_document(
+    State(state): State<WebState>,
+    Json(request): Json<DocumentRequest>,
+) -> Result<
+    (
+        [(header::HeaderName, &'static str); 1],
+        Json<DocumentReport>,
+    ),
+    ApiError,
+> {
+    if state.token.is_none() {
+        return Err(ApiError::forbidden(
+            "Document review and deployment require web token authentication",
+        ));
+    }
+    let report = blocking(move || {
+        Library::new(state.home.join(".harnesskit"))
+            .review_document(request)
+            .map_err(|error| HkError::Validation(error.to_string()))
+    })
+    .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], report))
 }

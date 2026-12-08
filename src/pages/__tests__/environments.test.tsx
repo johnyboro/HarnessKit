@@ -6,6 +6,73 @@ import EnvironmentsPage from "../environments";
 vi.mock("@/lib/transport", () => ({ transport: vi.fn() }));
 
 describe("environment overview", () => {
+  it("only offers to apply the exact incoming content after review", async () => {
+    vi.mocked(transport)
+      .mockResolvedValueOnce({
+        local: { id: "local", name: "Desktop" },
+        roots: [
+          {
+            selector: {
+              harness: "hermes",
+              root: "default",
+              native_profile: "work",
+            },
+            path: "/fixture/work",
+            assets: [],
+          },
+        ],
+        library: {
+          revision: "initial",
+          manifest: {
+            profiles: {
+              research: {
+                name: "Research",
+                harness: "hermes",
+                documents: { "SOUL.md": null },
+              },
+            },
+            environments: {
+              local: { name: "Desktop", profiles: ["research"] },
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        status: "ready_to_apply",
+        incoming_sha256: "reviewed-hash",
+        content: "Research instructions",
+      })
+      .mockResolvedValueOnce({ status: "applied" });
+    render(<EnvironmentsPage />);
+    fireEvent.click(
+      await screen.findByText("Review tracked documents", {
+        selector: "summary",
+      }),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Apply reviewed content" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Review incoming content" }),
+    );
+    expect(
+      await screen.findByText("Research instructions"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Apply reviewed content" }),
+    );
+    expect(await screen.findByText("applied")).toBeInTheDocument();
+    expect(transport).toHaveBeenLastCalledWith("review_library_document", {
+      request: {
+        profile: "research",
+        path: "SOUL.md",
+        root: "default",
+        native_profile: "work",
+        action: { kind: "apply", sha256: "reviewed-hash" },
+      },
+    });
+  });
+
   it("keeps local discovery distinct from a remote environment's desired state", async () => {
     vi.mocked(transport).mockResolvedValue({
       local: { id: "local", name: "Desktop" },

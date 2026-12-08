@@ -152,6 +152,7 @@ fn discover_assets(harness: Harness, root: &Path) -> Result<Vec<DiscoveredAsset>
         Harness::Codex => (
             &[
                 ("config.toml", Settings),
+                ("hooks.json", AssetKind::Hook),
                 ("AGENTS.md", Instructions),
                 ("AGENTS.override.md", Instructions),
             ],

@@ -21,5 +21,14 @@
   "profiles": "Profiles",
   "skillGroup": "Skill group",
   "skillGroups": "Skill groups",
-  "noGroups": "No skill groups defined in the library."
+  "noGroups": "No skill groups defined in the library.",
+  "trackedDocuments": "Review tracked documents",
+  "documentReview": "Native document review",
+  "documentDestination": "Document and local destination",
+  "checkStatus": "Check status",
+  "reviewLocal": "Review local content",
+  "reviewIncoming": "Review incoming content",
+  "documentStatus": "Status",
+  "applyReviewed": "Apply reviewed content",
+  "publishReviewed": "Publish reviewed content"
 }

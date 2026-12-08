@@ -60,3 +60,16 @@ pub async fn update_environment_assignments(
     .await
     .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
 }
+
+#[tauri::command]
+pub async fn review_library_document(
+    request: hk_core::distributed::DocumentRequest,
+) -> Result<hk_core::distributed::DocumentReport, hk_core::HkError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hk_core::distributed::Library::new(hk_core::home_dir().join(".harnesskit"))
+            .review_document(request)
+            .map_err(|error| hk_core::HkError::Validation(error.to_string()))
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}

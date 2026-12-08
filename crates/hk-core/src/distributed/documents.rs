@@ -17,6 +17,7 @@ pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
         (Harness::Codex, "AGENTS.md" | "AGENTS.override.md")
         | (Harness::Opencode, "AGENTS.md")
         | (Harness::Hermes, "SOUL.md") => Ok(AssetKind::Instructions),
+        (Harness::Codex, "hooks.json") => Ok(AssetKind::Hook),
         (Harness::Codex, path) => {
             validate_document_path(path, &["agents/"], ".toml")?;
             Ok(AssetKind::CustomAgent)
@@ -56,6 +57,9 @@ fn validate_document(harness: Harness, kind: AssetKind, text: &str) -> Result<()
         !crate::auditor::rules::contains_literal_secret(text),
         "Document appears to contain a plaintext secret"
     );
+    if kind == AssetKind::Hook {
+        return validate_codex_hooks(text);
+    }
     if kind == AssetKind::CustomAgent && harness == Harness::Codex {
         let fields: toml::Table =
             toml::from_str(text).map_err(|_| anyhow::anyhow!("Invalid Codex agent TOML"))?;
@@ -100,6 +104,52 @@ fn validate_document(harness: Harness, kind: AssetKind, text: &str) -> Result<()
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CodexHooks {
+    hooks: std::collections::BTreeMap<String, Vec<CodexHookGroup>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CodexHookGroup {
+    #[serde(rename = "matcher")]
+    _matcher: Option<String>,
+    hooks: Vec<CodexHook>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CodexHook {
+    #[serde(rename = "type")]
+    kind: String,
+    command: String,
+    #[serde(rename = "timeout")]
+    _timeout: Option<u64>,
+    #[serde(rename = "statusMessage")]
+    _status_message: Option<String>,
+}
+
+fn validate_codex_hooks(text: &str) -> Result<()> {
+    let hooks: CodexHooks = serde_json::from_str(text).map_err(|_| {
+        anyhow::anyhow!("Invalid Codex hooks JSON; expected native command hook groups")
+    })?;
+    for (event, groups) in hooks.hooks {
+        ensure!(
+            crate::adapter::hook_events::to_claude(&event).as_deref() == Some(event.as_str()),
+            "Unsupported Codex hook event"
+        );
+        ensure!(
+            groups
+                .into_iter()
+                .flat_map(|group| group.hooks)
+                .all(|hook| hook.kind == "command" && !hook.command.trim().is_empty()),
+            "Codex hook handlers must be nonempty commands"
+        );
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentStatus {
@@ -125,6 +175,26 @@ pub enum DocumentReview {
     Summary,
     Local,
     Incoming,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentRequest {
+    profile: Uuid,
+    path: String,
+    root: String,
+    native_profile: Option<String>,
+    action: DocumentRequestAction,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum DocumentRequestAction {
+    Summary,
+    ShowLocal,
+    ShowIncoming,
+    Apply { sha256: String },
+    Publish { sha256: String },
 }
 
 #[derive(Debug, Serialize)]
@@ -188,6 +258,23 @@ fn document_status(
 }
 
 impl Library {
+    pub fn review_document(&self, request: DocumentRequest) -> Result<DocumentReport> {
+        let action = match &request.action {
+            DocumentRequestAction::Summary => DocumentAction::Review(DocumentReview::Summary),
+            DocumentRequestAction::ShowLocal => DocumentAction::Review(DocumentReview::Local),
+            DocumentRequestAction::ShowIncoming => DocumentAction::Review(DocumentReview::Incoming),
+            DocumentRequestAction::Apply { sha256 } => DocumentAction::Apply(sha256),
+            DocumentRequestAction::Publish { sha256 } => DocumentAction::Publish(sha256),
+        };
+        self.document(
+            request.profile,
+            &request.path,
+            &request.root,
+            request.native_profile.as_deref(),
+            action,
+        )
+    }
+
     pub fn document(
         &self,
         profile: Uuid,
@@ -427,6 +514,28 @@ mod tests {
                 "Review the current changes."
             )
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn codex_hooks_accept_only_native_command_groups() {
+        assert!(validate_document(Harness::Codex, AssetKind::Hook,
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo test"}]}]}}"#).is_ok());
+        assert!(
+            validate_document(
+                Harness::Codex,
+                AssetKind::Hook,
+                r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":""}]}]}}"#
+            )
+            .is_err()
+        );
+        assert!(
+            validate_document(
+                Harness::Codex,
+                AssetKind::Hook,
+                r#"{"hooks":{"NotAnEvent":[]},"approval_policy":"never"}"#
+            )
+            .is_err()
         );
     }
 }
