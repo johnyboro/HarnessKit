@@ -77,6 +77,8 @@ Two-node integration coverage exercises export, assignment, a pending missing ro
 
 The shared web and desktop **Environments** page displays discovered roots and candidate assets separately from the last accepted Git revision and its desired assignments. Registered remote environments have unknown actual state. **Edit desired assignments** publishes profile and skill-group assignments to Git without contacting the target node. The same operation is available as `hk library assign <environment-uuid> --expected-revision <revision> --profile <uuid> --skill-group <uuid>` (repeat flags for multiple assignments). Both preserve individual skill inclusions and exclusions and reject edits against a stale revision. Web assignment writes require token authentication. The local view does not fetch automatically; use `hk library refresh` to pick up commits independently of an assignment edit.
 
+**Desired-state history** shows the last 25 changes to `harnesskit.json` and their diffs from accepted Git history. It works offline and is also available through `hk library assignment-history` and `hk library assignment-diff <commit-id>`.
+
 On systemd-based hosts, the foreground watcher can run in a user unit such as `~/.config/systemd/user/harnesskit-codex.service`. Replace the executable path and profile UUID with your own:
 
 ```ini
@@ -111,6 +113,16 @@ By default the command reports status and hashes without printing document conte
 On the local environment's **Environments** page, **Review tracked documents** offers the same workflow for matching discovered roots. View the local or incoming content before publishing or applying it; the server uses that exact content digest. In web mode these operations require token authentication, and document responses are marked `no-store`.
 
 Standalone Codex hooks accept supported native command-hook groups only. They always require a separate exact-content approval on each node; syncing the file does not run its commands or alter the harness's hook-enablement settings.
+
+### OpenCode remote MCP
+
+An OpenCode profile can also track a synthetic native fragment path, such as `"documents": {"mcp/research.jsonc": "manual"}`. The Git fragment contains exactly the selected server in native OpenCode syntax:
+
+```json
+{"mcp":{"research":{"type":"remote","url":"https://mcp.example.com/api","oauth":false}}}
+```
+
+Only credential-free HTTPS endpoints with OAuth disabled are supported. Local command execution, headers, OAuth, and embedded URL credentials are rejected. The fragment uses the same reviewed-SHA workflow as a document. Applying it changes only the named server in the selected OpenCode JSON/JSONC file, leaving other MCP entries and configuration in place. If both local config variants exist, the operation requires the local precedence to be resolved first.
 
 ## Persistent skill groups
 

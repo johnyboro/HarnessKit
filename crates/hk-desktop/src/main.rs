@@ -37,6 +37,8 @@ fn main() {
             commands::environment_overview,
             commands::update_environment_assignments,
             commands::review_library_document,
+            commands::library_assignment_history,
+            commands::library_assignment_diff,
             commands::list_extensions,
             commands::list_agents,
             commands::get_dashboard_stats,

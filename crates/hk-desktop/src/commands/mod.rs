@@ -73,3 +73,28 @@ pub async fn review_library_document(
     .await
     .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
 }
+
+#[tauri::command]
+pub async fn library_assignment_history()
+-> Result<Vec<hk_core::distributed::LibraryHistoryEntry>, hk_core::HkError> {
+    tauri::async_runtime::spawn_blocking(|| {
+        hk_core::distributed::Library::new(hk_core::home_dir().join(".harnesskit"))
+            .assignment_history()
+            .map_err(|error| hk_core::HkError::Internal(error.to_string()))
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}
+
+#[tauri::command]
+pub async fn library_assignment_diff(
+    revision: String,
+) -> Result<hk_core::distributed::LibraryDiff, hk_core::HkError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hk_core::distributed::Library::new(hk_core::home_dir().join(".harnesskit"))
+            .assignment_diff(&revision)
+            .map_err(|error| hk_core::HkError::Validation(error.to_string()))
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}

@@ -86,6 +86,14 @@ pub fn build_router(state: WebState) -> Router {
             "/api/review_library_document",
             post(handlers::server::review_library_document),
         )
+        .route(
+            "/api/library_assignment_history",
+            post(handlers::server::library_assignment_history),
+        )
+        .route(
+            "/api/library_assignment_diff",
+            post(handlers::server::library_assignment_diff),
+        )
         // Extensions
         .route(
             "/api/list_extensions",

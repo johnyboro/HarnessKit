@@ -4,9 +4,9 @@ use axum::http::header;
 use hk_core::HkError;
 use hk_core::distributed::{
     DocumentReport, DocumentRequest, EnvironmentAssignments, EnvironmentOverview, Library,
-    LibrarySnapshot,
+    LibraryDiff, LibraryHistoryEntry, LibrarySnapshot,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::router::{ApiError, blocking};
 use crate::state::WebState;
@@ -69,4 +69,32 @@ pub async fn review_library_document(
     })
     .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], report))
+}
+
+#[derive(Deserialize)]
+pub struct AssignmentDiffRequest {
+    revision: String,
+}
+
+pub async fn library_assignment_history(
+    State(state): State<WebState>,
+) -> Result<Json<Vec<LibraryHistoryEntry>>, ApiError> {
+    blocking(move || {
+        Library::new(state.home.join(".harnesskit"))
+            .assignment_history()
+            .map_err(|error| HkError::Internal(error.to_string()))
+    })
+    .await
+}
+
+pub async fn library_assignment_diff(
+    State(state): State<WebState>,
+    Json(request): Json<AssignmentDiffRequest>,
+) -> Result<Json<LibraryDiff>, ApiError> {
+    blocking(move || {
+        Library::new(state.home.join(".harnesskit"))
+            .assignment_diff(&request.revision)
+            .map_err(|error| HkError::Validation(error.to_string()))
+    })
+    .await
 }

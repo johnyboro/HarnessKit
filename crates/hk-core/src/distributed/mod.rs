@@ -4,12 +4,16 @@ mod documents;
 mod inventory;
 mod library;
 mod native_file;
+mod opencode_mcp;
 mod preferences;
 mod skill_groups;
 
 pub use documents::{DocumentAction, DocumentReport, DocumentRequest, DocumentReview};
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
-pub use library::{EnvironmentAssignments, EnvironmentOverview, Library, LibrarySnapshot};
+pub use library::{
+    EnvironmentAssignments, EnvironmentOverview, Library, LibraryDiff, LibraryHistoryEntry,
+    LibrarySnapshot,
+};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
 pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference};
 
@@ -43,6 +47,7 @@ pub enum AssetKind {
     CustomAgent,
     Command,
     Hook,
+    Mcp,
 }
 
 /// Shared identity, independent of a machine's root name and absolute paths.

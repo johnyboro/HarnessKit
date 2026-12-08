@@ -3165,7 +3165,7 @@ fn atomic_write(path: &Path, content: &str) -> Result<(), HkError> {
 /// `preserve_order` feature is enabled (it isn't, here). New entries
 /// therefore land with alphabetized keys — the same behavior as the
 /// existing `to_string_pretty` path, so this isn't a regression.
-fn to_cst_input(v: &serde_json::Value) -> jsonc_parser::cst::CstInputValue {
+pub(crate) fn to_cst_input(v: &serde_json::Value) -> jsonc_parser::cst::CstInputValue {
     use jsonc_parser::cst::CstInputValue;
     match v {
         serde_json::Value::Null => CstInputValue::Null,

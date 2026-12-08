@@ -151,6 +151,10 @@ enum LibraryCommand {
     Status,
     /// Fetch and validate the latest library metadata
     Refresh,
+    /// Show recent Git changes to desired-state metadata
+    AssignmentHistory,
+    /// Show the desired-state diff for a full commit ID
+    AssignmentDiff { revision: String },
     /// Replace an environment's profile and skill-group assignments in Git
     Assign {
         environment: uuid::Uuid,
@@ -281,6 +285,20 @@ fn main() -> Result<()> {
             LibraryCommand::Connect { remote, branch } => library.connect(&remote, &branch)?,
             LibraryCommand::Status => library.status()?,
             LibraryCommand::Refresh => library.refresh()?,
+            LibraryCommand::AssignmentHistory => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&library.assignment_history()?)?
+                );
+                return Ok(());
+            }
+            LibraryCommand::AssignmentDiff { revision } => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&library.assignment_diff(&revision)?)?
+                );
+                return Ok(());
+            }
             LibraryCommand::Assign {
                 environment,
                 expected_revision,

@@ -30,5 +30,8 @@
   "reviewIncoming": "Review incoming content",
   "documentStatus": "Status",
   "applyReviewed": "Apply reviewed content",
-  "publishReviewed": "Publish reviewed content"
+  "publishReviewed": "Publish reviewed content",
+  "assignmentHistory": "Desired-state history",
+  "loadHistory": "Load recent Git changes",
+  "truncatedDiff": "This diff is truncated. View the full change in Git."
 }

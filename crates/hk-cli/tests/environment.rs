@@ -330,7 +330,7 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         "profiles": {
             (hermes): { "harness": "hermes", "name": "Research", "documents": {"SOUL.md": null} },
             (opencode): { "harness": "opencode", "name": "Research agent",
-                "documents": {"agents/research.md": "subscribe"} }
+                "documents": {"agents/research.md": "subscribe", "mcp/reference.jsonc": "manual"} }
         },
         "environments": {
             (first_identity["id"].as_str().unwrap()): { "name": "First", "profiles": [hermes] },
@@ -343,6 +343,10 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
     let agent_text =
         "---\ndescription: Research helper\nmode: subagent\n---\n\nUse cited sources.\n\n";
     fs::write(&agent, agent_text).unwrap();
+    let mcp_path = author.join(format!("profiles/{opencode}/mcp/reference.jsonc"));
+    fs::create_dir_all(mcp_path.parent().unwrap()).unwrap();
+    let mcp_text = r#"{"mcp":{"reference":{"type":"remote","url":"https://mcp.example.test/api","oauth":false}}}"#;
+    fs::write(&mcp_path, mcp_text).unwrap();
     let url = format!("file://{}", repo.display());
     git(&author, &["add", "--all"]);
     git(&author, &["commit", "-m", "Define tracked documents"]);
@@ -493,6 +497,45 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         fs::read_to_string(opencode_root.join("agents/research.md")).unwrap(),
         agent_text
     );
+    let native_config = opencode_root.join("opencode.jsonc");
+    let private =
+        r#"  "private": {"type":"local","command":["test"],"environment":{"SECRET":"local-only"}}"#;
+    fs::write(
+        &native_config,
+        format!("{{\n// Keep this comment\n\"mcp\": {{\n{private}\n}}\n}}\n"),
+    )
+    .unwrap();
+    let mcp = library(
+        &second,
+        &[
+            "document",
+            opencode,
+            "mcp/reference.jsonc",
+            "--show",
+            "incoming",
+        ],
+    );
+    assert_eq!(mcp["content"], mcp_text);
+    let mcp_hash = mcp["incoming_sha256"].as_str().unwrap();
+    let applied = library(
+        &second,
+        &[
+            "document",
+            opencode,
+            "mcp/reference.jsonc",
+            "--apply-sha256",
+            mcp_hash,
+        ],
+    );
+    assert_eq!(applied["status"], "applied");
+    let text = fs::read_to_string(native_config).unwrap();
+    assert!(text.contains(private));
+    assert!(text.contains("// Keep this comment"));
+    assert!(text.contains("https://mcp.example.test/api"));
+    assert_eq!(
+        library(&second, &["document", opencode, "mcp/reference.jsonc"])["status"],
+        "current"
+    );
 
     // Neither a remote withdrawal nor a concurrent edit may replace the native copy.
     git(&author, &["pull", "--ff-only", &url, "main"]);
@@ -561,6 +604,19 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         library(&second, &["status"])["revision"]
     );
     assert_eq!(assigned, library(&second, &["refresh"]));
+    let history = library(&second, &["assignment-history"]);
+    assert_eq!(history[0]["revision"], assigned["revision"]);
+    let diff = library(
+        &second,
+        &["assignment-diff", assigned["revision"].as_str().unwrap()],
+    );
+    assert!(
+        diff["text"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line.starts_with('-') && line.contains(hermes))
+    );
     assert_eq!(
         fs::read_to_string(second_profile.join("SOUL.md")).unwrap(),
         "# Local edit\n"

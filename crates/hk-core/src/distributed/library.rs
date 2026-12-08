@@ -34,6 +34,20 @@ pub struct EnvironmentAssignments {
     pub skill_groups: BTreeSet<Uuid>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct LibraryHistoryEntry {
+    pub revision: String,
+    pub date: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LibraryDiff {
+    pub revision: String,
+    pub text: String,
+    pub truncated: bool,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryManifest {
@@ -205,6 +219,83 @@ impl Library {
     /// Reads the last accepted local revision, including when offline.
     pub fn status(&self) -> Result<LibrarySnapshot> {
         read_snapshot(&self.checkout(), "HEAD")
+    }
+
+    /// Recent desired-state changes in the accepted local Git history.
+    pub fn assignment_history(&self) -> Result<Vec<LibraryHistoryEntry>> {
+        let snapshot = self.status()?;
+        let dir = self.checkout();
+        let log = git::run(
+            Some(&dir),
+            &[
+                "log",
+                "--first-parent",
+                "-n",
+                "25",
+                "--format=%H%x09%aI%x09%<(120,trunc)%s",
+                &snapshot.revision,
+                "--",
+                MANIFEST,
+            ],
+        )?;
+        Ok(log
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.splitn(3, '\t');
+                Some(LibraryHistoryEntry {
+                    revision: fields.next()?.to_owned(),
+                    date: fields.next()?.to_owned(),
+                    subject: fields.next()?.trim_end().to_owned(),
+                })
+            })
+            .collect())
+    }
+
+    pub fn assignment_diff(&self, revision: &str) -> Result<LibraryDiff> {
+        ensure!(
+            matches!(revision.len(), 40 | 64)
+                && revision.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "Expected a full Git commit ID"
+        );
+        let snapshot = self.status()?;
+        let dir = self.checkout();
+        git::run(
+            Some(&dir),
+            &["merge-base", "--is-ancestor", revision, &snapshot.revision],
+        )
+        .context("Revision is outside the accepted library history")?;
+        // Bound both sides before running diff: even historical revisions may
+        // contain large or non-regular objects we would never accept today.
+        let parent_line = git::run(Some(&dir), &["rev-list", "--parents", "-n", "1", revision])?;
+        for commit in parent_line.split_whitespace().take(2) {
+            self.read_document(commit, MANIFEST)?;
+        }
+        let text = git::run_bytes(
+            Some(&dir),
+            &[
+                "show",
+                "--format=",
+                "--diff-merges=first-parent",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--no-renames",
+                revision,
+                "--",
+                MANIFEST,
+            ],
+        )?;
+        let text = String::from_utf8_lossy(&text);
+        const LIMIT: usize = 64 * 1024;
+        let mut end = text.len().min(LIMIT);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        Ok(LibraryDiff {
+            revision: revision.to_owned(),
+            text: text[..end].to_owned(),
+            truncated: text.len() > LIMIT,
+        })
     }
 
     pub fn overview(&self, home: &Path) -> Result<EnvironmentOverview> {

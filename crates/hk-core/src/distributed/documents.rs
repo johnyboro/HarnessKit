@@ -3,6 +3,7 @@
 
 use super::library::SyncPolicy;
 use super::native_file::{read_regular, replace, save_state, validate_portable_slug};
+use super::opencode_mcp::{self, NativeMcp};
 use super::{AssetIdentity, AssetKind, EnvironmentIdentity, Harness, Library, discover};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,10 @@ pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
         (Harness::Codex, path) => {
             validate_document_path(path, &["agents/"], ".toml")?;
             Ok(AssetKind::CustomAgent)
+        }
+        (Harness::Opencode, path) if path.starts_with("mcp/") => {
+            validate_document_path(path, &["mcp/"], ".jsonc")?;
+            Ok(AssetKind::Mcp)
         }
         (Harness::Opencode, path)
             if path.starts_with("command/") || path.starts_with("commands/") =>
@@ -331,6 +336,20 @@ impl Library {
         let repository_path = format!("profiles/{profile}/{relative}");
         let incoming = self.read_document(&report.revision, &repository_path)?;
         report.incoming_sha256 = incoming.as_deref().map(sha256);
+        let mcp_name = if kind == AssetKind::Mcp {
+            Some(
+                relative
+                    .strip_prefix("mcp/")
+                    .and_then(|path| path.strip_suffix(".jsonc"))
+                    .context("Invalid MCP fragment path")?,
+            )
+        } else {
+            None
+        };
+        let incoming_comparison = match (mcp_name, incoming.as_deref()) {
+            (Some(name), Some(text)) => Some(sha256(&opencode_mcp::normalize(text, name)?)),
+            _ => report.incoming_sha256.clone(),
+        };
         if matches!(action, DocumentAction::Review(DocumentReview::Incoming)) {
             report.content.clone_from(&incoming);
         }
@@ -355,8 +374,16 @@ impl Library {
         };
         let root = dunce::canonicalize(found.path)?;
         let path = root.join(relative);
-        ensure_parent(&root, &path, false)?;
-        let local = read_regular(&path)?;
+        let native_mcp = mcp_name
+            .map(|name| NativeMcp::read(&root, name))
+            .transpose()?;
+        let local = match &native_mcp {
+            Some(config) => config.content.clone(),
+            None => {
+                ensure_parent(&root, &path, false)?;
+                read_regular(&path)?
+            }
+        };
         report.local_sha256 = local.as_deref().map(sha256);
         if matches!(action, DocumentAction::Review(DocumentReview::Local)) {
             report.content.clone_from(&local);
@@ -377,7 +404,7 @@ impl Library {
         report.status = document_status(
             report.local_sha256.as_deref(),
             report.base_sha256.as_deref(),
-            report.incoming_sha256.as_deref(),
+            incoming_comparison.as_deref(),
         );
         let accepted = match action {
             DocumentAction::Apply(hash)
@@ -393,11 +420,15 @@ impl Library {
                 let incoming = incoming.as_deref().context("Missing incoming document")?;
                 validate_document(definition.harness, kind, incoming)?;
                 if report.status == DocumentStatus::ReadyToApply {
-                    ensure_parent(&root, &path, true)?;
-                    replace(&path, local.as_deref(), incoming)?;
+                    if let Some((config, name)) = native_mcp.zip(mcp_name) {
+                        config.deploy(name, incoming)?;
+                    } else {
+                        ensure_parent(&root, &path, true)?;
+                        replace(&path, local.as_deref(), incoming)?;
+                    }
                     report.status = DocumentStatus::Applied;
                 }
-                hash
+                incoming_comparison.context("Missing incoming content digest")?
             }
             DocumentAction::Publish(hash) if report.status == DocumentStatus::LocalChange => {
                 ensure!(
@@ -415,7 +446,7 @@ impl Library {
                     "Update tracked harness document",
                 )?;
                 report.status = DocumentStatus::Published;
-                hash
+                hash.to_owned()
             }
             _ => return Ok(report),
         };
@@ -425,7 +456,7 @@ impl Library {
                 environment: identity.id,
                 asset: report.asset.clone(),
                 revision: report.revision.clone(),
-                sha256: accepted.to_owned(),
+                sha256: accepted,
             },
         )?;
         Ok(report)
