@@ -66,6 +66,15 @@ pub(crate) fn name_list(value: &serde_yaml::Value) -> Vec<String> {
 
 pub struct HermesAdapter {
     home: PathBuf,
+    root: PathBuf,
+}
+
+fn valid_profile_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    name.len() <= 64
+        && bytes.next().is_some_and(alphanumeric)
+        && bytes.all(|byte| alphanumeric(byte) || matches!(byte, b'-' | b'_'))
 }
 
 impl Default for HermesAdapter {
@@ -76,14 +85,68 @@ impl Default for HermesAdapter {
 
 impl HermesAdapter {
     pub fn new() -> Self {
-        Self {
-            home: crate::home_dir(),
-        }
+        let home = crate::home_dir();
+        let root = home.join(".hermes");
+        Self { home, root }
     }
 
     #[cfg(test)]
     pub fn with_home(home: PathBuf) -> Self {
-        Self { home }
+        let root = home.join(".hermes");
+        Self { home, root }
+    }
+
+    pub(crate) fn at_root(home: PathBuf, root: PathBuf) -> Self {
+        Self { home, root }
+    }
+
+    /// Native named profiles under this default Hermes root. Identity markers
+    /// are checked for presence only; their contents are never imported here.
+    pub(crate) fn named_profiles(&self) -> std::io::Result<Vec<(String, Self)>> {
+        use std::{fs, io::ErrorKind};
+
+        let profiles = self.root.join("profiles");
+        let metadata = match fs::symlink_metadata(&profiles) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        if !metadata.file_type().is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut found = Vec::new();
+        for entry in fs::read_dir(&profiles)? {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name == "default" || !valid_profile_name(&name) || !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let tombstone = profiles.join(".deleted").join(&name);
+            match fs::symlink_metadata(tombstone) {
+                Ok(_) => continue,
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            let root = entry.path();
+            let markers = [
+                "config.yaml",
+                ".env",
+                "SOUL.md",
+                "profile.yaml",
+                "auth.json",
+                "state.db",
+            ];
+            if markers.iter().any(|marker| {
+                fs::symlink_metadata(root.join(marker))
+                    .is_ok_and(|metadata| metadata.is_file() || metadata.is_symlink())
+            }) {
+                found.push((name, Self::at_root(self.home.clone(), root)));
+            }
+        }
+        found.sort_by(|(left, _), (right, _)| left.cmp(right));
+        Ok(found)
     }
 
     /// List all category subdirectory names under `~/.hermes/skills/`.
@@ -172,7 +235,7 @@ impl AgentAdapter for HermesAdapter {
     }
 
     fn base_dir(&self) -> PathBuf {
-        self.home.join(".hermes")
+        self.root.clone()
     }
 
     fn detect(&self) -> bool {

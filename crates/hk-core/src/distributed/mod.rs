@@ -1,0 +1,123 @@
+//! Profile-aware inventory and identities for the distributed library.
+
+mod inventory;
+
+pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Harness {
+    Codex,
+    Opencode,
+    Hermes,
+}
+
+/// A local address. A library profile is bound to an address per environment.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RootSelector {
+    pub harness: Harness,
+    pub root: String,
+    pub native_profile: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    Settings,
+    Instructions,
+    CustomAgent,
+    Command,
+}
+
+/// Shared identity, independent of a machine's root name and absolute paths.
+/// Paths in manifests still require validation against the adapter allowlist.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AssetIdentity {
+    pub library_id: Uuid,
+    pub profile_id: Uuid,
+    pub harness: Harness,
+    pub kind: AssetKind,
+    pub relative_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentIdentity {
+    pub id: Uuid,
+    pub name: String,
+}
+
+impl EnvironmentIdentity {
+    pub fn load(data_dir: &Path) -> Result<Option<Self>> {
+        let path = data_dir.join("environment.json");
+        match std::fs::read(&path) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).with_context(|| {
+                format!("Invalid environment identity at {}", path.display())
+            })?)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).with_context(|| format!("Reading {}", path.display())),
+        }
+    }
+
+    /// Concurrent initializations converge on the first successful creation.
+    pub fn initialize(data_dir: &Path, name: &str) -> Result<Self> {
+        let name = name.trim();
+        ensure!(!name.is_empty(), "An environment name is required");
+        if let Some(identity) = Self::load(data_dir)? {
+            ensure!(
+                identity.name == name,
+                "Already identified as {}",
+                identity.name
+            );
+            return Ok(identity);
+        }
+        std::fs::create_dir_all(data_dir)?;
+        let identity = Self {
+            id: Uuid::new_v4(),
+            name: name.to_owned(),
+        };
+        let mut pending = tempfile::NamedTempFile::new_in(data_dir)?;
+        serde_json::to_writer_pretty(&mut pending, &identity)?;
+        pending.write_all(b"\n")?;
+        pending.as_file().sync_all()?;
+        match pending.persist_noclobber(data_dir.join("environment.json")) {
+            Ok(_) => Ok(identity),
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
+                let existing = Self::load(data_dir)?.context("Environment identity disappeared")?;
+                ensure!(
+                    existing.name == name,
+                    "Already identified as {}",
+                    existing.name
+                );
+                Ok(existing)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_is_persistent_and_corruption_does_not_replace_it() {
+        let data = tempfile::tempdir().unwrap();
+        assert!(EnvironmentIdentity::load(data.path()).unwrap().is_none());
+        let first = EnvironmentIdentity::initialize(data.path(), "Work").unwrap();
+        assert_eq!(
+            EnvironmentIdentity::initialize(data.path(), "Work").unwrap(),
+            first
+        );
+        assert!(EnvironmentIdentity::initialize(data.path(), "Other").is_err());
+        let path = data.path().join("environment.json");
+        std::fs::write(&path, "broken").unwrap();
+        assert!(EnvironmentIdentity::initialize(data.path(), "Work").is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "broken");
+    }
+}

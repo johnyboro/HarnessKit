@@ -2,6 +2,8 @@
 
 Baseline: upstream v1.18.0, `4b0a4045e140ad1f5bd6df1fd2df958c69e8a51b`. The fork retains upstream history, attribution, and license. Use isolated `HARNESSKIT_HOME` fixtures and local bare Git remotes for development.
 
+The original frontend built and all 374 frontend tests passed. The original CLI detected a fixture Hermes installation and its embedded web frontend returned HTTP 200 on loopback. Native desktop execution was not covered on this Linux host; upstream's desktop development instructions target macOS and Windows.
+
 ## Codebase audit
 
 | Area | Finding and consequence |
@@ -27,3 +29,13 @@ Upstream [#188](https://github.com/RealZST/HarnessKit/issues/188) confirms singl
 6. **Reliability and release.** Run the full acceptance matrix, including existing workflows and continued native operation with the service stopped. Document setup, trust, recovery and a Linux user-service example. Keep the existing desktop packaging and upstream update path.
 
 No phase adds memory, sessions, conversation history or runtime state to the distributed inventory. Existing local-only views and Kits retain their upstream behavior.
+
+## Foundation usage
+
+```sh
+hk environment init "Mini PC"
+hk environment status
+hk environment discover
+```
+
+`init` creates an identity in `~/.harnesskit/environment.json`; `discover` is read-only and lists the local Codex, OpenCode, and Hermes roots and candidate assets. It also checks absolute `CODEX_HOME`, `XDG_CONFIG_HOME`, `OPENCODE_CONFIG_DIR`, and `HERMES_HOME` overrides. For Hermes it lists live named profiles alongside the default root. This inventory does not imply that a file is safe to publish, that a harness executable is available, or that a profile is assigned.

@@ -2,6 +2,7 @@ pub mod adapter;
 pub mod auditor;
 pub mod config;
 pub mod deployer;
+pub mod distributed;
 pub mod error;
 mod git;
 pub mod install;

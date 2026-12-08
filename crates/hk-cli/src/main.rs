@@ -23,6 +23,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Identify this environment and inspect its native configuration roots
+    Environment {
+        #[command(subcommand)]
+        action: EnvironmentCommand,
+    },
     /// Show status overview
     Status,
     /// List extensions
@@ -119,6 +124,16 @@ enum Commands {
     },
 }
 
+#[derive(Subcommand)]
+enum EnvironmentCommand {
+    /// Create a persistent local environment identity
+    Init { name: String },
+    /// Show the local identity, if initialized
+    Status,
+    /// List profile roots and candidate assets as JSON
+    Discover,
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -148,6 +163,21 @@ fn main() -> Result<()> {
     #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+
+    if let Commands::Environment { action } = cli.command {
+        use hk_core::distributed::{EnvironmentIdentity, discover};
+        let output = match action {
+            EnvironmentCommand::Init { name } => serde_json::to_string_pretty(
+                &EnvironmentIdentity::initialize(&hk_data_dir(), &name)?,
+            )?,
+            EnvironmentCommand::Status => {
+                serde_json::to_string_pretty(&EnvironmentIdentity::load(&hk_data_dir())?)?
+            }
+            EnvironmentCommand::Discover => serde_json::to_string_pretty(&discover()?)?,
+        };
+        println!("{output}");
+        return Ok(());
     }
 
     let data_dir = hk_data_dir();
@@ -211,7 +241,7 @@ fn main() -> Result<()> {
             scope.as_deref(),
             false,
         ),
-        Commands::Serve { .. } => unreachable!("handled above"),
+        Commands::Serve { .. } | Commands::Environment { .. } => unreachable!("handled above"),
     }
 }
 
