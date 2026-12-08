@@ -1,12 +1,14 @@
 //! Profile-aware inventory and identities for the distributed library.
 
 mod bindings;
+mod codex_mcp;
 mod documents;
 mod inventory;
 mod library;
 mod native_file;
 mod opencode_mcp;
 mod preferences;
+mod remote_mcp;
 mod skill_groups;
 
 pub use bindings::{Binding, BindingRequest, Reconciliation};

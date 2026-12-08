@@ -123,13 +123,13 @@ hk library document <profile-uuid> SOUL.md --native-profile work --show incoming
 hk library document <profile-uuid> SOUL.md --native-profile work --apply-sha256 <incoming_sha256>
 ```
 
-By default the command reports status and hashes without printing document contents. The reviewed SHA workflow remains available for manual publication or a one-off download. Instructions can be downloaded automatically in every tracked mode. To allow automatic downloads of a sensitive agent, command, hook, or MCP fragment, grant trust once with `hk library bind … --trust-document <path>`. To allow a free-form document to publish in Auto sync mode, use the separate `--allow-document-publish <path>` grant. Both flags are repeatable and stored locally; granting download trust never grants upload permission. The publication check blocks recognizable literal credentials as an additional safeguard. Invalid native syntax and unresolved merge markers are rejected. Git removal withdraws the desired document without deleting the native copy; conflicts preserve both versions.
+By default the command reports status and hashes without printing document contents. The reviewed SHA workflow remains available for manual publication or a one-off download. Instructions can be downloaded automatically in every tracked mode. To allow automatic downloads of a sensitive agent, command, hook, or MCP fragment, grant trust once with `hk library bind … --trust-document <path>`. To allow a free-form document to publish in Auto sync mode, use the separate `--allow-document-publish <path>` grant. Both flags are repeatable and stored locally; granting download trust never grants upload permission. Changes to native agent permission, tool, or sandbox fields still require review. The publication check blocks recognizable literal credentials as an additional safeguard. Invalid native syntax and unresolved merge markers are rejected. Git removal withdraws the desired document without deleting the native copy; conflicts preserve both versions.
 
 On the local environment's **Environments** page, **Review tracked documents** offers the same workflow for matching discovered roots. View the local or incoming content before publishing or applying it; the server uses that exact content digest. In web mode these operations require token authentication, and document responses are marked `no-store`.
 
 Standalone Codex hooks accept supported native command-hook groups only. Trust or one-off approval is local to the node. Syncing the file does not run its commands or alter the harness's hook-enablement settings.
 
-### OpenCode remote MCP
+### Remote MCP settings
 
 An OpenCode profile can also track a synthetic native fragment path, such as `"documents": {"mcp/research.jsonc": "manual"}`. The Git fragment contains exactly the selected server in native OpenCode syntax:
 
@@ -138,6 +138,8 @@ An OpenCode profile can also track a synthetic native fragment path, such as `"d
 ```
 
 Only credential-free HTTPS endpoints with OAuth disabled are supported. Local command execution, headers, OAuth, and embedded URL credentials are rejected. The fragment uses the same reviewed-SHA workflow as a document. Applying it changes only the named server in the selected OpenCode JSON/JSONC file, leaving other MCP entries and configuration in place. If both local config variants exist, the operation requires the local precedence to be resolved first.
+
+Codex profiles can track `"mcp/research.toml"` in the same way, using a native fragment with a single `[mcp_servers.research]` table and a credential-free HTTPS `url`. Applying the fragment changes only that server in `config.toml` and preserves comments and unrelated settings. Both fragment types follow the four sync modes and the same local trust rules as other sensitive assets.
 
 ## Persistent skill groups
 

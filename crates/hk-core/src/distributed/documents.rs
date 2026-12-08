@@ -3,7 +3,7 @@
 
 use super::library::SyncPolicy;
 use super::native_file::{read_regular, replace, save_state, validate_portable_slug};
-use super::opencode_mcp::{self, NativeMcp};
+use super::remote_mcp::{self, NativeMcp};
 use super::{AssetIdentity, AssetKind, EnvironmentIdentity, Harness, Library, discover};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,10 @@ pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
         | (Harness::Opencode, "AGENTS.md")
         | (Harness::Hermes, "SOUL.md") => Ok(AssetKind::Instructions),
         (Harness::Codex, "hooks.json") => Ok(AssetKind::Hook),
+        (Harness::Codex, path) if path.starts_with("mcp/") => {
+            validate_document_path(path, &["mcp/"], ".toml")?;
+            Ok(AssetKind::Mcp)
+        }
         (Harness::Codex, path) => {
             validate_document_path(path, &["agents/"], ".toml")?;
             Ok(AssetKind::CustomAgent)
@@ -82,21 +86,7 @@ fn validate_document(harness: Harness, kind: AssetKind, text: &str) -> Result<()
     if kind == AssetKind::CustomAgent
         || (kind == AssetKind::Command && text.lines().next() == Some("---"))
     {
-        let mut lines = text.lines();
-        ensure!(lines.next() == Some("---"), "Expected YAML front matter");
-        let mut front_matter = String::new();
-        loop {
-            match lines.next() {
-                Some("---") => break,
-                Some(line) => {
-                    front_matter.push_str(line);
-                    front_matter.push('\n');
-                }
-                None => bail!("Unclosed YAML front matter"),
-            }
-        }
-        let fields: serde_yaml::Mapping = serde_yaml::from_str(&front_matter)
-            .map_err(|_| anyhow::anyhow!("Invalid YAML front matter"))?;
+        let fields = parse_front_matter(text)?;
         ensure!(
             kind == AssetKind::Command
                 || fields
@@ -107,6 +97,56 @@ fn validate_document(harness: Harness, kind: AssetKind, text: &str) -> Result<()
         );
     }
     Ok(())
+}
+
+fn parse_front_matter(text: &str) -> Result<serde_yaml::Mapping> {
+    let mut lines = text.lines();
+    ensure!(lines.next() == Some("---"), "Expected YAML front matter");
+    let mut front_matter = String::new();
+    for line in lines {
+        if line == "---" {
+            return serde_yaml::from_str(&front_matter)
+                .map_err(|_| anyhow::anyhow!("Invalid YAML front matter"));
+        }
+        front_matter.push_str(line);
+        front_matter.push('\n');
+    }
+    bail!("Unclosed YAML front matter")
+}
+
+/// Standing document trust is not sufficient to change native privilege fields.
+/// We compare the relevant fields instead of trying to decide that an unfamiliar
+/// permission rule is a restriction rather than an escalation.
+fn changes_agent_privileges(harness: Harness, before: Option<&str>, after: &str) -> Result<bool> {
+    match harness {
+        Harness::Codex => {
+            let parse = |text| {
+                toml::from_str::<toml::Table>(text)
+                    .map_err(|_| anyhow::anyhow!("Invalid Codex agent TOML"))
+            };
+            let before = before.map(parse).transpose()?.unwrap_or_default();
+            let after = parse(after)?;
+            Ok([
+                "sandbox_mode",
+                "approval_policy",
+                "mcp_servers",
+                "permissions",
+            ]
+            .iter()
+            .any(|key| before.get(*key) != after.get(*key)))
+        }
+        Harness::Opencode => {
+            let before = before
+                .map(parse_front_matter)
+                .transpose()?
+                .unwrap_or_default();
+            let after = parse_front_matter(after)?;
+            Ok(["permission", "tools"]
+                .iter()
+                .any(|key| before.get(*key) != after.get(*key)))
+        }
+        Harness::Hermes => Ok(false),
+    }
 }
 
 #[derive(Deserialize)]
@@ -164,6 +204,7 @@ pub enum DocumentStatus {
     Current,
     ReadyToApply,
     NeedsTrust,
+    NeedsReview,
     LocalChange,
     Conflict,
     Withdrawn,
@@ -348,14 +389,18 @@ impl Library {
             Some(
                 relative
                     .strip_prefix("mcp/")
-                    .and_then(|path| path.strip_suffix(".jsonc"))
+                    .and_then(|path| path.rsplit_once('.').map(|(name, _)| name))
                     .context("Invalid MCP fragment path")?,
             )
         } else {
             None
         };
         let incoming_comparison = match (mcp_name, incoming.as_deref()) {
-            (Some(name), Some(text)) => Some(sha256(&opencode_mcp::normalize(text, name)?)),
+            (Some(name), Some(text)) => Some(sha256(&remote_mcp::normalize(
+                definition.harness,
+                text,
+                name,
+            )?)),
             _ => report.incoming_sha256.clone(),
         };
         if matches!(action, DocumentAction::Review(DocumentReview::Incoming)) {
@@ -383,10 +428,10 @@ impl Library {
         let root = dunce::canonicalize(found.path)?;
         let path = root.join(relative);
         let native_mcp = mcp_name
-            .map(|name| NativeMcp::read(&root, name))
+            .map(|name| NativeMcp::read(definition.harness, &root, name))
             .transpose()?;
         let local = match &native_mcp {
-            Some(config) => config.content.clone(),
+            Some(config) => config.content(),
             None => {
                 ensure_parent(&root, &path, false)?;
                 read_regular(&path)?
@@ -430,6 +475,24 @@ impl Library {
                 && report.status == DocumentStatus::LocalChange
                 && local.is_some()
                 && policy.publishes_automatically();
+            if kind == AssetKind::CustomAgent {
+                let change = match report.status {
+                    DocumentStatus::ReadyToApply => {
+                        incoming.as_deref().map(|text| (local.as_deref(), text))
+                    }
+                    DocumentStatus::LocalChange
+                        if trusted_publish && policy.publishes_automatically() =>
+                    {
+                        local.as_deref().map(|text| (incoming.as_deref(), text))
+                    }
+                    _ => None,
+                };
+                if let Some((before, after)) = change
+                    && changes_agent_privileges(definition.harness, before, after)?
+                {
+                    report.status = DocumentStatus::NeedsReview;
+                }
+            }
         }
         let accepted = match action {
             DocumentAction::Apply(_) | DocumentAction::Reconcile { .. }
@@ -608,6 +671,44 @@ mod tests {
                 r#"{"hooks":{"NotAnEvent":[]},"approval_policy":"never"}"#
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn standing_trust_does_not_authorize_changes_to_agent_privileges() {
+        let codex = "name = 'helper'\nsandbox_mode = 'read-only'\n";
+        assert!(
+            changes_agent_privileges(
+                Harness::Codex,
+                Some(codex),
+                &codex.replace("read-only", "danger-full-access")
+            )
+            .unwrap()
+        );
+        assert!(
+            !changes_agent_privileges(
+                Harness::Codex,
+                Some(codex),
+                &format!("{codex}description = 'Updated'\n")
+            )
+            .unwrap()
+        );
+        let opencode = "---\ndescription: Help\npermission:\n  bash: deny\n---\nBody";
+        assert!(
+            changes_agent_privileges(
+                Harness::Opencode,
+                Some(opencode),
+                &opencode.replace("deny", "allow")
+            )
+            .unwrap()
+        );
+        assert!(
+            !changes_agent_privileges(
+                Harness::Opencode,
+                Some(opencode),
+                &opencode.replace("Body", "New instructions")
+            )
+            .unwrap()
         );
     }
 }

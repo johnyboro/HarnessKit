@@ -673,13 +673,22 @@ fn document_sync_modes_control_publication_and_safe_downloads() {
         "id": "fd4471cc-9945-45da-8a8e-550cc8ba79d8",
         "default_policy": "auto_sync",
         "profiles": { (profile): { "harness": "codex", "name": "Research",
-            "policy": "manual_sync", "documents": {"AGENTS.md": "untracked", "hooks.json": null}
+            "policy": "manual_sync", "documents": {
+                "AGENTS.md": "untracked", "hooks.json": null, "mcp/reference.toml": "subscribe"
+            }
         } },
         "environments": { (identity["id"].as_str().unwrap()): {"name": "Node", "profiles": [profile]} }
     });
     let blob = author.join(format!("profiles/{profile}/AGENTS.md"));
     let hook_blob = blob.with_file_name("hooks.json");
+    let mcp_blob = blob.parent().unwrap().join("mcp/reference.toml");
     fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    fs::create_dir(mcp_blob.parent().unwrap()).unwrap();
+    fs::write(
+        &mcp_blob,
+        "[mcp_servers.reference]\nurl = 'https://mcp.example.test/api'\n",
+    )
+    .unwrap();
     let first_hook =
         r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"echo first"}]}]}}"#;
     let second_hook = first_hook.replace("first", "second");
@@ -700,6 +709,9 @@ fn document_sync_modes_control_publication_and_safe_downloads() {
     let instructions = home.join(".codex/AGENTS.md");
     let hooks = instructions.with_file_name("hooks.json");
     fs::create_dir_all(instructions.parent().unwrap()).unwrap();
+    let codex = instructions.with_file_name("config.toml");
+    let private = "# Unrelated local settings\nmodel_reasoning_effort = \"medium\"\n\n[mcp_servers.private]\ncommand = \"test\"\nenv = { SECRET = \"local-only\" }\n";
+    fs::write(&codex, private).unwrap();
     fs::write(&instructions, "# Untouched\n").unwrap();
     push(&desired, "<<<<<<< HEAD\n"); // Untracked assets are not even parsed.
     library(&home, &["connect", &url]);
@@ -707,6 +719,7 @@ fn document_sync_modes_control_publication_and_safe_downloads() {
     let report = library(&home, &["sync"]);
     assert_eq!(selected(&report, "AGENTS.md"), "untracked");
     assert_eq!(selected(&report, "hooks.json"), "needs_trust");
+    assert_eq!(selected(&report, "mcp/reference.toml"), "needs_trust");
     assert_eq!(fs::read_to_string(&instructions).unwrap(), "# Untouched\n");
     assert!(!hooks.exists());
 
@@ -776,20 +789,37 @@ fn document_sync_modes_control_publication_and_safe_downloads() {
             "AGENTS.md",
             "--trust-document",
             "hooks.json",
+            "--trust-document",
+            "mcp/reference.toml",
         ],
     );
     let automatic = library(&home, &["sync"]);
     assert_eq!(selected(&automatic, "AGENTS.md"), "published");
     assert_eq!(selected(&automatic, "hooks.json"), "applied");
+    assert_eq!(selected(&automatic, "mcp/reference.toml"), "applied");
     assert_eq!(fs::read_to_string(&hooks).unwrap(), first_hook);
+    let config = fs::read_to_string(&codex).unwrap();
+    assert!(config.contains(private));
+    assert!(config.contains("https://mcp.example.test/api"));
 
     git(&author, &["pull", "--ff-only", &url, "main"]);
     fs::write(&hook_blob, &second_hook).unwrap();
+    fs::write(
+        &mcp_blob,
+        "[mcp_servers.reference]\nurl = 'https://mcp.example.test/v2'\n",
+    )
+    .unwrap();
     push(&desired, "# Remote edit\n");
     fs::write(&instructions, "# Divergent edit\n").unwrap();
     let diverged = library(&home, &["sync"]);
     assert_eq!(selected(&diverged, "AGENTS.md"), "conflict");
     assert_eq!(selected(&diverged, "hooks.json"), "applied");
+    assert_eq!(selected(&diverged, "mcp/reference.toml"), "applied");
+    assert!(
+        fs::read_to_string(&codex)
+            .unwrap()
+            .contains("https://mcp.example.test/v2")
+    );
     assert_eq!(
         fs::read_to_string(&instructions).unwrap(),
         "# Divergent edit\n"

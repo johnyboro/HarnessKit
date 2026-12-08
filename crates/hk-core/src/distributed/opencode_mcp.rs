@@ -1,4 +1,4 @@
-//! Project exactly one manually approved remote MCP entry. A native config
+//! Project exactly one authorized remote MCP entry. A native config
 //! remains local, including every other server, provider, and permission.
 
 use super::native_file::{read_regular, replace};
@@ -33,21 +33,7 @@ impl RemoteServer {
             )
         })?;
         ensure!(!server.oauth, "MCP OAuth must remain local");
-        let url = reqwest::Url::parse(&server.url)
-            .map_err(|_| anyhow::anyhow!("Invalid MCP endpoint"))?;
-        ensure!(
-            url.scheme() == "https"
-                && url.host().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.query().is_none()
-                && url.fragment().is_none(),
-            "MCP endpoint must be HTTPS without user information, a query, or a fragment"
-        );
-        ensure!(
-            !crate::auditor::rules::contains_literal_secret(&server.url),
-            "MCP endpoint appears to contain a plaintext secret"
-        );
+        super::remote_mcp::validate_url(&server.url)?;
         Ok(server)
     }
 
