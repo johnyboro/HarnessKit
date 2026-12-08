@@ -82,6 +82,7 @@ pub fn build_router(state: WebState) -> Router {
             "/api/update_environment_assignments",
             post(handlers::server::update_environment_assignments),
         )
+        .route("/api/edit_library", post(handlers::server::edit_library))
         .route(
             "/api/review_library_document",
             post(handlers::server::review_library_document),

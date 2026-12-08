@@ -3,41 +3,16 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AssignmentHistory } from "@/components/environments/assignment-history";
 import { DocumentReview } from "@/components/environments/document-review";
+import {
+  LibraryEditor,
+  type LibrarySnapshot,
+  type LocalRoot,
+} from "@/components/environments/library-editor";
 import { transport } from "@/lib/transport";
-
-type LibrarySnapshot = {
-  revision: string;
-  manifest: {
-    profiles: Record<
-      string,
-      {
-        name: string;
-        harness: string;
-        documents?: Record<string, string | null>;
-      }
-    >;
-    environments: Record<string, EnvironmentDefinition>;
-    skill_groups?: Record<string, { name: string }>;
-  };
-};
-
-type EnvironmentDefinition = {
-  name: string;
-  profiles: string[];
-  skills?: { groups?: string[] };
-};
 
 type EnvironmentOverview = {
   local: { id: string; name: string } | null;
-  roots: {
-    selector: {
-      harness: string;
-      root: string;
-      native_profile: string | null;
-    };
-    path: string;
-    assets: { kind: string; relative_path: string }[];
-  }[];
+  roots: LocalRoot[];
   library: LibrarySnapshot | null;
 };
 
@@ -323,6 +298,17 @@ export default function EnvironmentsPage() {
                   </>
                 )}
                 <AssignmentHistory key={library.revision} />
+                <LibraryEditor
+                  key={library.revision}
+                  library={library}
+                  roots={overview.roots}
+                  localId={overview.local?.id}
+                  saved={(updated) =>
+                    setOverview(
+                      (current) => current && { ...current, library: updated },
+                    )
+                  }
+                />
               </>
             )}
           </section>

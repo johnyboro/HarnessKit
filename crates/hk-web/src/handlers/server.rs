@@ -4,7 +4,7 @@ use axum::http::header;
 use hk_core::HkError;
 use hk_core::distributed::{
     DocumentReport, DocumentRequest, EnvironmentAssignments, EnvironmentOverview, Library,
-    LibraryDiff, LibraryHistoryEntry, LibrarySnapshot,
+    LibraryDiff, LibraryEdit, LibraryHistoryEntry, LibrarySnapshot,
 };
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +45,18 @@ pub async fn update_environment_assignments(
         ));
     }
     blocking(move || Library::new(state.home.join(".harnesskit")).update_assignments(change)).await
+}
+
+pub async fn edit_library(
+    State(state): State<WebState>,
+    Json(edit): Json<LibraryEdit>,
+) -> Result<Json<LibrarySnapshot>, ApiError> {
+    if state.token.is_none() {
+        return Err(ApiError::forbidden(
+            "Library changes require web token authentication",
+        ));
+    }
+    blocking(move || Library::new(state.home.join(".harnesskit")).edit(edit)).await
 }
 
 pub async fn review_library_document(

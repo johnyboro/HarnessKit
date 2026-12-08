@@ -151,6 +151,11 @@ enum LibraryCommand {
     Status,
     /// Fetch and validate the latest library metadata
     Refresh,
+    /// Add this local identity to the shared environment registry
+    Enroll {
+        #[arg(long)]
+        expected_revision: String,
+    },
     /// Bind an assigned library profile to a local root
     Bind {
         profile: uuid::Uuid,
@@ -307,6 +312,12 @@ fn main() -> Result<()> {
             LibraryCommand::Connect { remote, branch } => library.connect(&remote, &branch)?,
             LibraryCommand::Status => library.status()?,
             LibraryCommand::Refresh => library.refresh()?,
+            LibraryCommand::Enroll { expected_revision } => {
+                library.edit(hk_core::distributed::LibraryEdit {
+                    expected_revision,
+                    change: hk_core::distributed::LibraryEditKind::EnrollLocal,
+                })?
+            }
             LibraryCommand::Bind {
                 profile,
                 root,

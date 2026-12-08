@@ -19,6 +19,7 @@ pub struct DiscoveredRoot {
 pub struct DiscoveredAsset {
     pub kind: AssetKind,
     pub relative_path: PathBuf,
+    pub trackable_document: bool,
 }
 
 pub fn discover() -> Result<Vec<DiscoveredRoot>> {
@@ -180,6 +181,7 @@ fn discover_assets(harness: Harness, root: &Path) -> Result<Vec<DiscoveredAsset>
             assets.push(DiscoveredAsset {
                 kind,
                 relative_path: path.into(),
+                trackable_document: super::documents::document_kind(harness, path).is_ok(),
             });
         }
     }
@@ -199,9 +201,15 @@ fn discover_assets(harness: Harness, root: &Path) -> Result<Vec<DiscoveredAsset>
                     .extension()
                     .is_some_and(|ext| ext == extension)
             {
+                let relative_path = Path::new(directory).join(&filename);
+                let trackable_document = filename.to_str().is_some_and(|filename| {
+                    super::documents::document_kind(harness, &format!("{directory}/{filename}"))
+                        .is_ok()
+                });
                 assets.push(DiscoveredAsset {
                     kind,
-                    relative_path: Path::new(directory).join(filename),
+                    relative_path,
+                    trackable_document,
                 });
             }
         }
@@ -256,6 +264,7 @@ mod tests {
             [DiscoveredAsset {
                 kind: AssetKind::Instructions,
                 relative_path: "SOUL.md".into(),
+                trackable_document: true,
             }]
         );
         assert_eq!(roots[2].path, home.join(".hermes/profiles/work"));

@@ -643,6 +643,21 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         fs::read_to_string(second_profile.join("SOUL.md")).unwrap(),
         "# Local edit\n"
     );
+    let third = fixture.path().join("third");
+    let third_id = environment(&third, &["init", "Third"]);
+    let first_snapshot = library(&third, &["connect", &url]);
+    let enrolled = library(
+        &third,
+        &[
+            "enroll",
+            "--expected-revision",
+            first_snapshot["revision"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        enrolled["manifest"]["environments"][third_id["id"].as_str().unwrap()],
+        json!({"name": "Third", "profiles": []}),
+    );
 }
 
 #[test]

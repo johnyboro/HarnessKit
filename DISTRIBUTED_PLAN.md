@@ -79,6 +79,8 @@ The shared web and desktop **Environments** page displays discovered roots and c
 
 **Desired-state history** shows the last 25 changes to `harnesskit.json` and their diffs from accepted Git history. It works offline and is also available through `hk library assignment-history` and `hk library assignment-diff <commit-id>`.
 
+**Manage library** can register an already initialized local identity, create or update reusable profiles and skill groups, set a profile policy, and start tracking supported discovered documents. Every edit publishes a validated manifest against the revision displayed in the UI. Registration is also available as `hk library enroll --expected-revision <revision>`.
+
 On systemd-based hosts, the foreground watcher can run in a user unit such as `~/.config/systemd/user/harnesskit-codex.service`. Replace the executable path and profile UUID with your own:
 
 ```ini

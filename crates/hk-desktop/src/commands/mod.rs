@@ -62,6 +62,17 @@ pub async fn update_environment_assignments(
 }
 
 #[tauri::command]
+pub async fn edit_library(
+    edit: hk_core::distributed::LibraryEdit,
+) -> Result<hk_core::distributed::LibrarySnapshot, hk_core::HkError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hk_core::distributed::Library::new(hk_core::home_dir().join(".harnesskit")).edit(edit)
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}
+
+#[tauri::command]
 pub async fn review_library_document(
     request: hk_core::distributed::DocumentRequest,
 ) -> Result<hk_core::distributed::DocumentReport, hk_core::HkError> {

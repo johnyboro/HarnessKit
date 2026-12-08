@@ -34,6 +34,32 @@ pub struct EnvironmentAssignments {
     pub skill_groups: BTreeSet<Uuid>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryEdit {
+    pub expected_revision: String,
+    pub change: LibraryEditKind,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LibraryEditKind {
+    EnrollLocal,
+    SkillGroup {
+        id: Option<Uuid>,
+        name: String,
+        members: BTreeSet<super::SkillReference>,
+    },
+    Profile {
+        id: Option<Uuid>,
+        name: String,
+        harness: Harness,
+        policy: Option<SyncPolicy>,
+        documents: BTreeSet<String>,
+        reasoning_effort: bool,
+    },
+}
+
 #[derive(Debug, Serialize)]
 pub struct LibraryHistoryEntry {
     pub revision: String,
@@ -317,25 +343,149 @@ impl Library {
         &self,
         change: EnvironmentAssignments,
     ) -> Result<LibrarySnapshot, HkError> {
+        self.update_manifest(
+            &change.expected_revision,
+            "Update environment assignments",
+            |manifest| {
+                let environment = manifest
+                    .environments
+                    .get_mut(&change.environment)
+                    .ok_or_else(|| HkError::NotFound("Environment is not registered".into()))?;
+                let profiles: Vec<_> = change.profiles.into_iter().collect();
+                if profiles == environment.profiles
+                    && change.skill_groups == environment.skills.groups
+                {
+                    return Ok(false);
+                }
+                environment.profiles = profiles;
+                environment.skills.groups = change.skill_groups;
+                Ok(true)
+            },
+        )
+    }
+
+    pub fn edit(&self, edit: LibraryEdit) -> Result<LibrarySnapshot, HkError> {
+        self.update_manifest(
+            &edit.expected_revision,
+            "Edit HarnessKit library",
+            |manifest| {
+                match edit.change {
+                    LibraryEditKind::EnrollLocal => {
+                        use std::collections::btree_map::Entry;
+                        let identity = EnvironmentIdentity::load(self.data_dir())
+                            .map_err(|error| HkError::Internal(error.to_string()))?
+                            .ok_or_else(|| {
+                                HkError::Validation("Initialize the local environment first".into())
+                            })?;
+                        if let Entry::Vacant(slot) = manifest.environments.entry(identity.id) {
+                            slot.insert(EnvironmentDefinition {
+                                name: identity.name,
+                                profiles: Vec::new(),
+                                skills: SkillSelection::default(),
+                            });
+                        } else {
+                            return Ok(false);
+                        }
+                    }
+                    LibraryEditKind::SkillGroup { id, name, members } => {
+                        let group = SkillGroup {
+                            name: name.trim().to_owned(),
+                            members,
+                        };
+                        if let Some(id) = id {
+                            let current = manifest.skill_groups.get_mut(&id).ok_or_else(|| {
+                                HkError::NotFound("Skill group does not exist".into())
+                            })?;
+                            if current.name == group.name && current.members == group.members {
+                                return Ok(false);
+                            }
+                            *current = group;
+                        } else {
+                            manifest.skill_groups.insert(Uuid::new_v4(), group);
+                        }
+                    }
+                    LibraryEditKind::Profile {
+                        id,
+                        name,
+                        harness,
+                        policy,
+                        documents,
+                        reasoning_effort,
+                    } => {
+                        if name.trim().is_empty() {
+                            return Err(HkError::Validation("Profile name cannot be empty".into()));
+                        }
+                        let mut current = if let Some(id) = id {
+                            let profile = manifest.profiles.remove(&id).ok_or_else(|| {
+                                HkError::NotFound("Profile does not exist".into())
+                            })?;
+                            if profile.harness != harness {
+                                return Err(HkError::Validation(
+                                    "An existing profile cannot change harness type".into(),
+                                ));
+                            }
+                            profile
+                        } else {
+                            ProfileDefinition {
+                                name: String::new(),
+                                harness,
+                                policy: None,
+                                assets: Vec::new(),
+                                asset_policies: BTreeMap::new(),
+                                documents: BTreeMap::new(),
+                                skills: SkillSelection::default(),
+                            }
+                        };
+                        let name = name.trim().to_owned();
+                        let assets = if reasoning_effort {
+                            vec![TrackedAsset::CodexReasoningEffort]
+                        } else {
+                            Vec::new()
+                        };
+                        let id = id.unwrap_or_else(Uuid::new_v4);
+                        if current.name == name
+                            && current.policy == policy
+                            && current.assets == assets
+                            && current.documents.keys().eq(documents.iter())
+                        {
+                            manifest.profiles.insert(id, current);
+                            return Ok(false);
+                        }
+                        current.name = name;
+                        current.policy = policy;
+                        current.assets = assets;
+                        current
+                            .asset_policies
+                            .retain(|asset, _| current.assets.contains(asset));
+                        current.documents.retain(|path, _| documents.contains(path));
+                        for path in documents {
+                            current.documents.entry(path).or_insert(None);
+                        }
+                        manifest.profiles.insert(id, current);
+                    }
+                }
+                Ok(true)
+            },
+        )
+    }
+
+    fn update_manifest(
+        &self,
+        expected_revision: &str,
+        message: &str,
+        edit: impl FnOnce(&mut LibraryManifest) -> Result<bool, HkError>,
+    ) -> Result<LibrarySnapshot, HkError> {
         let internal = |error: anyhow::Error| HkError::Internal(format!("{error:#}"));
         let _lock = self.lock().map_err(internal)?;
         let mut snapshot = self.refresh_locked().map_err(internal)?;
-        if snapshot.revision != change.expected_revision {
+        if snapshot.revision != expected_revision {
             return Err(HkError::Conflict(
-                "Library changed; reload desired assignments and try again".into(),
+                "Library changed; reload it and try again".into(),
             ));
         }
-        let environment = snapshot
-            .manifest
-            .environments
-            .get_mut(&change.environment)
-            .ok_or_else(|| HkError::NotFound("Environment is not registered".into()))?;
-        let profiles: Vec<_> = change.profiles.into_iter().collect();
-        if profiles == environment.profiles && change.skill_groups == environment.skills.groups {
+        if !edit(&mut snapshot.manifest)? {
             return Ok(snapshot);
         }
-        environment.profiles = profiles;
-        environment.skills.groups = change.skill_groups;
         snapshot
             .manifest
             .validate()
@@ -351,7 +501,7 @@ impl Library {
                 &snapshot.revision,
                 MANIFEST,
                 &format!("{manifest}\n"),
-                "Update environment assignments",
+                message,
             )
             .map_err(internal)?;
         Ok(snapshot)

@@ -6,6 +6,58 @@ import EnvironmentsPage from "../environments";
 vi.mock("@/lib/transport", () => ({ transport: vi.fn() }));
 
 describe("environment overview", () => {
+  it("creates a skill group with exact followed repository paths", async () => {
+    const manifest = { profiles: {}, environments: {} };
+    vi.mocked(transport)
+      .mockResolvedValueOnce({
+        local: null,
+        roots: [],
+        library: { revision: "initial", manifest },
+      })
+      .mockResolvedValueOnce({ revision: "new", manifest });
+    render(<EnvironmentsPage />);
+    fireEvent.click(
+      await screen.findByText("Manage library", { selector: "summary" }),
+    );
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Library item type" }),
+      { target: { value: "skill_group" } },
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Research" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add member" }));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Followed repository URL" }),
+      { target: { value: "https://git.example/me/skills" } },
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", {
+        name: "Repository-relative skill directory",
+      }),
+      { target: { value: "skills/research" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Publish to Git" }));
+    await waitFor(() => {
+      expect(transport).toHaveBeenLastCalledWith("edit_library", {
+        edit: {
+          expected_revision: "initial",
+          change: {
+            kind: "skill_group",
+            id: null,
+            name: "Research",
+            members: [
+              {
+                repository: "https://git.example/me/skills",
+                path: "skills/research",
+              },
+            ],
+          },
+        },
+      });
+    });
+  });
+
   it("only offers to apply the exact incoming content after review", async () => {
     vi.mocked(transport)
       .mockResolvedValueOnce({

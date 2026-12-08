@@ -13,8 +13,8 @@ pub use bindings::{Binding, Reconciliation};
 pub use documents::{DocumentAction, DocumentReport, DocumentRequest, DocumentReview};
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
 pub use library::{
-    EnvironmentAssignments, EnvironmentOverview, Library, LibraryDiff, LibraryHistoryEntry,
-    LibrarySnapshot,
+    EnvironmentAssignments, EnvironmentOverview, Library, LibraryDiff, LibraryEdit,
+    LibraryEditKind, LibraryHistoryEntry, LibrarySnapshot,
 };
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
 pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference};
