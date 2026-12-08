@@ -151,6 +151,35 @@ enum LibraryCommand {
     Status,
     /// Fetch and validate the latest library metadata
     Refresh,
+    /// Export a single allowlisted Codex preference as native TOML
+    ExportCodexPreference {
+        #[arg(long, default_value = "default")]
+        root: String,
+    },
+    /// Review, apply, or publish the tracked Codex preference for an assigned profile
+    CodexPreference {
+        profile: uuid::Uuid,
+        #[arg(long, default_value = "default")]
+        root: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long, conflicts_with = "apply")]
+        publish: bool,
+    },
+    /// Fetch and reconcile one assigned Codex preference, optionally as a service
+    SyncCodexPreference {
+        profile: uuid::Uuid,
+        #[arg(long, default_value = "default")]
+        root: String,
+        /// Allow automatic publication when the effective policy is automatic
+        #[arg(long)]
+        allow_publish: bool,
+        /// Stay in the foreground and watch for changes
+        #[arg(long)]
+        watch: bool,
+        #[arg(long, default_value_t = 30, requires = "watch")]
+        poll_seconds: u64,
+    },
 }
 
 fn main() -> Result<()> {
@@ -205,6 +234,68 @@ fn main() -> Result<()> {
             LibraryCommand::Connect { remote, branch } => library.connect(&remote, &branch)?,
             LibraryCommand::Status => library.status()?,
             LibraryCommand::Refresh => library.refresh()?,
+            LibraryCommand::ExportCodexPreference { root } => {
+                print!(
+                    "{}",
+                    hk_core::distributed::Library::export_codex_preference(&root)?
+                );
+                return Ok(());
+            }
+            LibraryCommand::CodexPreference {
+                profile,
+                root,
+                apply,
+                publish,
+            } => {
+                use hk_core::distributed::PreferenceAction;
+                let action = match (apply, publish) {
+                    (true, _) => PreferenceAction::Apply,
+                    (_, true) => PreferenceAction::Publish,
+                    _ => PreferenceAction::Review,
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &library.codex_preference(profile, &root, action)?
+                    )?
+                );
+                return Ok(());
+            }
+            LibraryCommand::SyncCodexPreference {
+                profile,
+                root,
+                allow_publish,
+                watch,
+                poll_seconds,
+            } => {
+                use hk_core::distributed::PreferenceAction;
+                let print = |report| -> Result<()> {
+                    println!("{}", serde_json::to_string(&report)?);
+                    Ok(())
+                };
+                if watch {
+                    library.watch_codex_preference(
+                        profile,
+                        &root,
+                        allow_publish,
+                        std::time::Duration::from_secs(poll_seconds),
+                        |report| {
+                            if let Err(error) = report.and_then(print) {
+                                eprintln!("Library sync: {error:#}");
+                            }
+                        },
+                    )?;
+                } else {
+                    print(library.codex_preference(
+                        profile,
+                        &root,
+                        PreferenceAction::Sync {
+                            authorize_automatic: allow_publish,
+                        },
+                    )?)?;
+                }
+                return Ok(());
+            }
         };
         println!("{}", serde_json::to_string_pretty(&snapshot)?);
         return Ok(());

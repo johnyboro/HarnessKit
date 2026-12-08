@@ -19,12 +19,16 @@ fn hk(home: &Path) -> Command {
         .env_remove("CODEX_HOME")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("OPENCODE_CONFIG_DIR")
-        .env_remove("HERMES_HOME");
+        .env_remove("HERMES_HOME")
+        .env("GIT_AUTHOR_NAME", "HarnessKit Test")
+        .env("GIT_AUTHOR_EMAIL", "hk@example.invalid")
+        .env("GIT_COMMITTER_NAME", "HarnessKit Test")
+        .env("GIT_COMMITTER_EMAIL", "hk@example.invalid");
     command
 }
 
 #[test]
-fn two_library_checkouts_accept_valid_updates_and_keep_offline_state() {
+fn two_library_checkouts_publish_and_reconcile_a_tracked_preference() {
     let fixture = tempfile::tempdir().unwrap();
     let author = fixture.path().join("author");
     let remote = fixture.path().join("remote.git");
@@ -71,7 +75,11 @@ fn two_library_checkouts_accept_valid_updates_and_keep_offline_state() {
     let mut desired = json!({
         "version": 1,
         "id": "b954c710-f254-4f69-872c-b5c314c00d49",
-        "profiles": { (profile): { "harness": "hermes", "name": "Research" } },
+        "profiles": { (profile): {
+            "harness": "codex",
+            "name": "Research",
+            "assets": ["codex_reasoning_effort"]
+        } },
         "environments": {
             (left["id"].as_str().unwrap()): { "name": "Left", "profiles": [profile] },
             (right["id"].as_str().unwrap()): { "name": "Right", "profiles": [profile] }
@@ -79,17 +87,55 @@ fn two_library_checkouts_accept_valid_updates_and_keep_offline_state() {
     });
     let publish = |content: &Value| {
         fs::write(&manifest, content.to_string()).unwrap();
-        git(&author, &["add", "harnesskit.json"]);
+        git(&author, &["add", "--all"]);
         git(&author, &["commit", "-m", "Update library"]);
         git(&author, &["push", &url, "main"]);
     };
+    let first_config = first.join(".codex/config.toml");
+    let second_config = second.join(".codex/config.toml");
+    fs::create_dir(first_config.parent().unwrap()).unwrap();
+    let local_only = "# local settings\n[mcp_servers.private]\ncommand = \"test\"\nenv = { SECRET = \"local-only\" }\n";
+    fs::write(
+        &first_config,
+        format!("model_reasoning_effort = \"medium\"\n{local_only}"),
+    )
+    .unwrap();
+    let export = hk(&first)
+        .args(["library", "export-codex-preference"])
+        .output()
+        .unwrap();
+    assert!(export.status.success());
+    assert_eq!(export.stdout, b"model_reasoning_effort = \"medium\"\n");
+    let blob = author.join(format!("profiles/{profile}/config.toml"));
+    fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    fs::write(&blob, export.stdout).unwrap();
     publish(&desired);
     let connected = library(&first, &["connect", &url]);
     assert_eq!(library(&second, &["connect", &url]), connected);
     assert!(!first.join(".harnesskit/library/harnesskit.json").exists());
+    let apply = ["codex-preference", profile, "--apply"];
+    let review = ["codex-preference", profile];
+    let publish_local = ["codex-preference", profile, "--publish"];
+    assert_eq!(library(&first, &apply)["status"], "current");
+    assert_eq!(library(&second, &apply)["status"], "missing_root");
+    assert!(!second_config.exists());
+    fs::create_dir(second_config.parent().unwrap()).unwrap();
+    fs::write(&second_config, local_only).unwrap();
+    assert_eq!(library(&second, &review)["status"], "ready_to_apply");
+    assert_eq!(fs::read_to_string(&second_config).unwrap(), local_only);
+    assert_eq!(library(&second, &apply)["status"], "applied");
+
     desired["profiles"][profile]["name"] = json!("Updated");
     publish(&desired);
-    let updated = library(&first, &["refresh"]);
+    fs::write(
+        &first_config,
+        format!("model_reasoning_effort = \"high\"\n{local_only}"),
+    )
+    .unwrap();
+    assert_eq!(library(&first, &review)["status"], "local_change");
+    let sent = library(&first, &publish_local);
+    assert_eq!(sent["status"], "published");
+    let updated = library(&first, &["status"]);
     assert_ne!(connected["revision"], updated["revision"]);
     assert_eq!(library(&second, &["status"]), connected);
 
@@ -106,6 +152,54 @@ fn two_library_checkouts_accept_valid_updates_and_keep_offline_state() {
     assert_eq!(library(&second, &["status"]), connected);
     fs::rename(disconnected, &remote).unwrap();
     assert_eq!(library(&second, &["refresh"]), updated);
+    assert_eq!(library(&second, &apply)["status"], "applied");
+    let deployed = fs::read_to_string(&second_config).unwrap();
+    assert!(deployed.contains("model_reasoning_effort = \"high\""));
+    assert!(deployed.contains(local_only));
+
+    git(&author, &["pull", "--ff-only", &url, "main"]);
+    desired["default_policy"] = json!("automatic");
+    desired["profiles"][profile]["policy"] = json!("subscribe");
+    desired["profiles"][profile]["asset_policies"] = json!({"codex_reasoning_effort": "automatic"});
+    publish(&desired);
+    fs::write(&second_config, deployed.replace("\"high\"", "\"medium\"")).unwrap();
+    let sync = ["sync-codex-preference", profile];
+    let sync_with_publish = ["sync-codex-preference", profile, "--allow-publish"];
+    assert_eq!(library(&second, &sync)["status"], "local_change");
+    assert_eq!(library(&second, &sync_with_publish)["status"], "published");
+    assert_eq!(library(&first, &sync)["status"], "applied");
+    assert!(
+        fs::read_to_string(&first_config)
+            .unwrap()
+            .contains("\"medium\"")
+    );
+
+    git(&author, &["pull", "--ff-only", &url, "main"]);
+    fs::write(&blob, "model_reasoning_effort = \"low\"\n").unwrap();
+    publish(&desired);
+    fs::write(&second_config, deployed.replace("\"high\"", "\"xhigh\"")).unwrap();
+    let conflicting = fs::read_to_string(&second_config).unwrap();
+    assert_eq!(library(&second, &publish_local)["status"], "conflict");
+    assert_eq!(library(&second, &apply)["status"], "conflict");
+    assert_eq!(fs::read_to_string(&second_config).unwrap(), conflicting);
+
+    fs::write(
+        &blob,
+        "model_reasoning_effort = \"low\"\napproval_policy = \"never\"\n",
+    )
+    .unwrap();
+    publish(&desired);
+    let updated = library(&second, &["refresh"]);
+    assert!(
+        !hk(&second)
+            .arg("library")
+            .args(apply)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(&second_config).unwrap(), conflicting);
 
     desired["version"] = json!(2);
     publish(&desired);

@@ -22,6 +22,8 @@ pub struct LibrarySnapshot {
 pub struct LibraryManifest {
     pub version: u32,
     pub id: Uuid,
+    #[serde(default, skip_serializing_if = "SyncPolicy::is_manual")]
+    pub default_policy: SyncPolicy,
     #[serde(default)]
     pub profiles: BTreeMap<Uuid, ProfileDefinition>,
     #[serde(default)]
@@ -33,6 +35,34 @@ pub struct LibraryManifest {
 pub struct ProfileDefinition {
     pub name: String,
     pub harness: Harness,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<SyncPolicy>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assets: Vec<TrackedAsset>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub asset_policies: BTreeMap<TrackedAsset, SyncPolicy>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncPolicy {
+    Untracked,
+    Subscribe,
+    #[default]
+    Manual,
+    Automatic,
+}
+
+impl SyncPolicy {
+    fn is_manual(&self) -> bool {
+        *self == Self::Manual
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackedAsset {
+    CodexReasoningEffort,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -55,6 +85,19 @@ impl LibraryManifest {
             ensure!(
                 !id.is_nil() && !profile.name.trim().is_empty(),
                 "Invalid profile {id}"
+            );
+            ensure!(
+                profile.assets.is_empty()
+                    || (profile.harness == Harness::Codex
+                        && profile.assets == [TrackedAsset::CodexReasoningEffort]),
+                "Unsupported or repeated assets for profile {id}"
+            );
+            ensure!(
+                profile
+                    .asset_policies
+                    .keys()
+                    .all(|asset| profile.assets.contains(asset)),
+                "Policy override for an untracked asset in profile {id}"
             );
         }
         for (id, environment) in &self.environments {
@@ -127,6 +170,10 @@ impl Library {
     /// Keep the previous accepted revision if fetch or validation fails.
     pub fn refresh(&self) -> Result<LibrarySnapshot> {
         let _lock = self.lock()?;
+        self.refresh_locked()
+    }
+
+    pub(super) fn refresh_locked(&self) -> Result<LibrarySnapshot> {
         let dir = self.checkout();
         let previous = read_snapshot(&dir, "HEAD")?;
         let hooks = format!("core.hooksPath={}/disabled-hooks", self.data_dir.display());
@@ -164,11 +211,63 @@ impl Library {
         Ok(next)
     }
 
+    pub(super) fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
     fn checkout(&self) -> PathBuf {
         self.data_dir.join("library")
     }
 
-    fn lock(&self) -> Result<File> {
+    pub(super) fn read_asset(&self, revision: &str, path: &str) -> Result<String> {
+        read_blob(&self.checkout(), revision, path, MAX_MANIFEST_BYTES)
+    }
+
+    /// Publish one validated blob without checking out repository files or
+    /// applying Git attribute filters.
+    pub(super) fn publish_asset(&self, parent: &str, path: &str, content: &str) -> Result<String> {
+        use std::io::Write;
+        let dir = self.checkout();
+        let run = |args: &[&str]| git::run(Some(&dir), args);
+        let branch = run(&["symbolic-ref", "HEAD"])?;
+        ensure!(
+            branch.starts_with("refs/heads/"),
+            "Expected a library branch"
+        );
+        let mut file = tempfile::NamedTempFile::new_in(&self.data_dir)?;
+        file.write_all(content.as_bytes())?;
+        file.flush()?;
+        let file_path = file.path().to_str().context("Library path is not UTF-8")?;
+        let blob = run(&["hash-object", "-w", "--no-filters", "--", file_path])?;
+        // The private index is covered by the library lock and rebuilt on retry.
+        run(&["read-tree", parent])?;
+        run(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{blob},{path}"),
+        ])?;
+        let tree = run(&["write-tree"])?;
+        let commit = run(&[
+            "commit-tree",
+            &tree,
+            "-p",
+            parent,
+            "-m",
+            "Update tracked Codex reasoning effort",
+        ])
+        .context("Could not create library commit; check your Git author configuration")?;
+        let hooks = format!("core.hooksPath={}/disabled-hooks", self.data_dir.display());
+        // The commit is a direct child of parent. The explicit lease also
+        // rejects a remote branch that was rewound or deleted since fetch.
+        run(&["-c", &hooks, "push", &format!("--force-with-lease={branch}:{parent}"), "origin", &format!("{commit}:{branch}")])
+            .map_err(|_| anyhow::anyhow!("Could not publish the library update; retry after checking connectivity, permissions, and remote changes"))?;
+        run(&["-c", &hooks, "update-ref", "HEAD", &commit, parent])
+            .context("Git accepted the push, but the local revision did not advance; refresh before retrying")?;
+        Ok(commit)
+    }
+
+    pub(super) fn lock(&self) -> Result<File> {
         fs::create_dir_all(&self.data_dir)?;
         let file = OpenOptions::new()
             .create(true)
@@ -212,20 +311,24 @@ fn read_snapshot(dir: &Path, reference: &str) -> Result<LibrarySnapshot> {
         Some(dir),
         &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
     )?;
-    let entry = git::run(Some(dir), &["ls-tree", &revision, "--", MANIFEST])?;
-    ensure!(
-        entry.starts_with("100644 blob "),
-        "Expected a regular {MANIFEST} file in the library root"
-    );
-    let object = format!("{revision}:{MANIFEST}");
-    let size: u64 = git::run(Some(dir), &["cat-file", "-s", &object])?.parse()?;
-    ensure!(
-        size <= MAX_MANIFEST_BYTES,
-        "Library manifest exceeds {MAX_MANIFEST_BYTES} bytes"
-    );
-    let content = git::run(Some(dir), &["cat-file", "blob", &object])?;
+    let content = read_blob(dir, &revision, MANIFEST, MAX_MANIFEST_BYTES)?;
     let manifest: LibraryManifest =
         serde_json::from_str(&content).context("Invalid library manifest")?;
     manifest.validate()?;
     Ok(LibrarySnapshot { revision, manifest })
+}
+
+fn read_blob(dir: &Path, revision: &str, path: &str, max_bytes: u64) -> Result<String> {
+    let entry = git::run(Some(dir), &["ls-tree", revision, "--", path])?;
+    ensure!(
+        entry.starts_with("100644 blob "),
+        "Expected a regular non-executable library file: {path}"
+    );
+    let object = format!("{revision}:{path}");
+    let size: u64 = git::run(Some(dir), &["cat-file", "-s", &object])?.parse()?;
+    ensure!(
+        size <= max_bytes,
+        "Library file {path} exceeds {max_bytes} bytes"
+    );
+    Ok(git::run(Some(dir), &["cat-file", "blob", &object])?)
 }
