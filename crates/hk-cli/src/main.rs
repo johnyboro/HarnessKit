@@ -28,6 +28,11 @@ enum Commands {
         #[command(subcommand)]
         action: EnvironmentCommand,
     },
+    /// Connect to and inspect a shared Git configuration library
+    Library {
+        #[command(subcommand)]
+        action: LibraryCommand,
+    },
     /// Show status overview
     Status,
     /// List extensions
@@ -134,6 +139,20 @@ enum EnvironmentCommand {
     Discover,
 }
 
+#[derive(Subcommand)]
+enum LibraryCommand {
+    /// Connect to a Git branch containing harnesskit.json
+    Connect {
+        remote: String,
+        #[arg(long, default_value = "main")]
+        branch: String,
+    },
+    /// Read the last accepted library revision, even when offline
+    Status,
+    /// Fetch and validate the latest library metadata
+    Refresh,
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -177,6 +196,17 @@ fn main() -> Result<()> {
             EnvironmentCommand::Discover => serde_json::to_string_pretty(&discover()?)?,
         };
         println!("{output}");
+        return Ok(());
+    }
+
+    if let Commands::Library { action } = cli.command {
+        let library = hk_core::distributed::Library::new(hk_data_dir());
+        let snapshot = match action {
+            LibraryCommand::Connect { remote, branch } => library.connect(&remote, &branch)?,
+            LibraryCommand::Status => library.status()?,
+            LibraryCommand::Refresh => library.refresh()?,
+        };
+        println!("{}", serde_json::to_string_pretty(&snapshot)?);
         return Ok(());
     }
 
@@ -241,7 +271,9 @@ fn main() -> Result<()> {
             scope.as_deref(),
             false,
         ),
-        Commands::Serve { .. } | Commands::Environment { .. } => unreachable!("handled above"),
+        Commands::Serve { .. } | Commands::Environment { .. } | Commands::Library { .. } => {
+            unreachable!("handled above")
+        }
     }
 }
 

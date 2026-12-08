@@ -1,8 +1,10 @@
 //! Profile-aware inventory and identities for the distributed library.
 
 mod inventory;
+mod library;
 
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
+pub use library::{Library, LibrarySnapshot};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

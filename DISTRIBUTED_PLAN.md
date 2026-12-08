@@ -39,3 +39,25 @@ hk environment discover
 ```
 
 `init` creates an identity in `~/.harnesskit/environment.json`; `discover` is read-only and lists the local Codex, OpenCode, and Hermes roots and candidate assets. It also checks absolute `CODEX_HOME`, `XDG_CONFIG_HOME`, `OPENCODE_CONFIG_DIR`, and `HERMES_HOME` overrides. For Hermes it lists live named profiles alongside the default root. This inventory does not imply that a file is safe to publish, that a harness executable is available, or that a profile is assigned.
+
+## Git library metadata
+
+The first library increment reads desired state. Create a Git branch with a root `harnesskit.json`, commit it using ordinary Git, then connect with `hk library connect <remote> --branch <branch>` (branch defaults to `main`). Example:
+
+```json
+{
+  "version": 1,
+  "id": "b954c710-f254-4f69-872c-b5c314c00d49",
+  "profiles": {
+    "3b28eadd-629f-45bc-9dcf-8fdab419ddb6": { "name": "Research", "harness": "hermes" }
+  },
+  "environments": {
+    "c2151084-51c6-4d18-80c2-42f3db580c13": {
+      "name": "Mini PC",
+      "profiles": ["3b28eadd-629f-45bc-9dcf-8fdab419ddb6"]
+    }
+  }
+}
+```
+
+Generate a new UUID for the library and each profile. Use the UUID from `hk environment status` for each environment key. `hk library refresh` accepts validated fast-forwards and `hk library status` reads the last accepted revision offline. The managed clone holds Git objects without checking out incoming files. The manifest currently records assignments only; tracking, deployment, publication and native binding are subsequent increments.

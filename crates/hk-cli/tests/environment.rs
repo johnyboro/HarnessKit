@@ -1,23 +1,144 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
 fn environment(home: &Path, args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_hk"))
-        .env("HARNESSKIT_HOME", home)
-        .env_remove("CODEX_HOME")
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("OPENCODE_CONFIG_DIR")
-        .env_remove("HERMES_HOME")
-        .arg("environment")
-        .args(args)
-        .output()
-        .unwrap();
+    let mut command = hk(home);
+    let output = command.arg("environment").args(args).output().unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn hk(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hk"));
+    command
+        .env("HARNESSKIT_HOME", home)
+        .env_remove("CODEX_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("OPENCODE_CONFIG_DIR")
+        .env_remove("HERMES_HOME");
+    command
+}
+
+#[test]
+fn two_library_checkouts_accept_valid_updates_and_keep_offline_state() {
+    let fixture = tempfile::tempdir().unwrap();
+    let author = fixture.path().join("author");
+    let remote = fixture.path().join("remote.git");
+    let first = fixture.path().join("first");
+    let second = fixture.path().join("second");
+    fs::create_dir(&author).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=HarnessKit Test",
+                "-c",
+                "user.email=hk@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let library = |home: &Path, args: &[&str]| {
+        let output = hk(home).arg("library").args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let left = environment(&first, &["init", "Left"]);
+    let right = environment(&second, &["init", "Right"]);
+    let url = format!("file://{}", remote.display());
+    git(
+        fixture.path(),
+        &["init", "--bare", remote.to_str().unwrap()],
+    );
+    git(&author, &["init", "-b", "main"]);
+    let manifest = author.join("harnesskit.json");
+    let profile = "3b28eadd-629f-45bc-9dcf-8fdab419ddb6";
+    let mut desired = json!({
+        "version": 1,
+        "id": "b954c710-f254-4f69-872c-b5c314c00d49",
+        "profiles": { (profile): { "harness": "hermes", "name": "Research" } },
+        "environments": {
+            (left["id"].as_str().unwrap()): { "name": "Left", "profiles": [profile] },
+            (right["id"].as_str().unwrap()): { "name": "Right", "profiles": [profile] }
+        }
+    });
+    let publish = |content: &Value| {
+        fs::write(&manifest, content.to_string()).unwrap();
+        git(&author, &["add", "harnesskit.json"]);
+        git(&author, &["commit", "-m", "Update library"]);
+        git(&author, &["push", &url, "main"]);
+    };
+    publish(&desired);
+    let connected = library(&first, &["connect", &url]);
+    assert_eq!(library(&second, &["connect", &url]), connected);
+    assert!(!first.join(".harnesskit/library/harnesskit.json").exists());
+    desired["profiles"][profile]["name"] = json!("Updated");
+    publish(&desired);
+    let updated = library(&first, &["refresh"]);
+    assert_ne!(connected["revision"], updated["revision"]);
+    assert_eq!(library(&second, &["status"]), connected);
+
+    let disconnected = fixture.path().join("disconnected.git");
+    fs::rename(&remote, &disconnected).unwrap();
+    assert!(
+        !hk(&second)
+            .args(["library", "refresh"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(library(&second, &["status"]), connected);
+    fs::rename(disconnected, &remote).unwrap();
+    assert_eq!(library(&second, &["refresh"]), updated);
+
+    desired["version"] = json!(2);
+    publish(&desired);
+    assert!(
+        !hk(&second)
+            .args(["library", "refresh"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(library(&second, &["status"]), updated);
+    git(
+        &author,
+        &[
+            "push",
+            "--force",
+            &url,
+            &format!(
+                "{}:refs/heads/main",
+                connected["revision"].as_str().unwrap()
+            ),
+        ],
+    );
+    assert!(
+        !hk(&second)
+            .args(["library", "refresh"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(library(&second, &["status"]), updated);
 }
 
 #[test]
