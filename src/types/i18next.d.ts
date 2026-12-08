@@ -5,6 +5,7 @@ import "i18next";
 import type agents from "@/lib/i18n/locales/en/agents.json";
 import type audit from "@/lib/i18n/locales/en/audit.json";
 import type common from "@/lib/i18n/locales/en/common.json";
+import type environments from "@/lib/i18n/locales/en/environments.json";
 import type extensions from "@/lib/i18n/locales/en/extensions.json";
 import type kits from "@/lib/i18n/locales/en/kits.json";
 import type marketplace from "@/lib/i18n/locales/en/marketplace.json";
@@ -21,6 +22,7 @@ declare module "i18next" {
       agents: typeof agents;
       audit: typeof audit;
       common: typeof common;
+      environments: typeof environments;
       extensions: typeof extensions;
       kits: typeof kits;
       marketplace: typeof marketplace;

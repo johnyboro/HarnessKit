@@ -5,7 +5,7 @@ mod library;
 mod preferences;
 
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
-pub use library::{Library, LibrarySnapshot};
+pub use library::{EnvironmentOverview, Library, LibrarySnapshot};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
 
 use anyhow::{Context, Result, ensure};

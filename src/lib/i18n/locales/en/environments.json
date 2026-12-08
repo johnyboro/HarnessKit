@@ -1,0 +1,18 @@
+{
+  "description": "Review shared assignments and native configuration roots.",
+  "reload": "Reload local view",
+  "loading": "Loading environments…",
+  "local": "Local discovery",
+  "noIdentity": "Local identity not initialized. Run hk environment init.",
+  "noRoots": "No supported native configuration roots found.",
+  "candidates_one": "{{count}} candidate asset",
+  "candidates_other": "{{count}} candidate assets",
+  "desired": "Desired state",
+  "noLibrary": "No Git library connected. Run hk library connect.",
+  "revision": "Last accepted Git revision",
+  "select": "Environment",
+  "noEnvironments": "No registered environments.",
+  "noProfiles": "No assigned profiles.",
+  "localState": "See local discovery for detected roots.",
+  "remoteState": "Remote actual state is unknown."
+}

@@ -13,6 +13,7 @@ import { api } from "./lib/invoke";
 import { isDesktop, isMac } from "./lib/transport";
 import AgentsPage from "./pages/agents";
 import AuditPage from "./pages/audit";
+import EnvironmentsPage from "./pages/environments";
 import ExtensionsPage from "./pages/extensions";
 import KitsPage from "./pages/kits";
 import MarketplacePage from "./pages/marketplace";
@@ -221,6 +222,7 @@ export default function App() {
               <Route path="marketplace" element={<MarketplacePage />} />
               <Route path="audit" element={<AuditPage />} />
               <Route path="settings" element={<SettingsPage />} />
+              <Route path="environments" element={<EnvironmentsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>

@@ -64,6 +64,41 @@ async fn server_info_returns_node_name() {
 }
 
 #[tokio::test]
+async fn environment_overview_uses_local_home_and_requires_the_web_token() {
+    let (mut state, _tmp) = test_state();
+    state.token = Some("test-token".into());
+    let identity = hk_core::distributed::EnvironmentIdentity::initialize(
+        &state.home.join(".harnesskit"),
+        "Fixture",
+    )
+    .unwrap();
+    let app = hk_web::router::build_router(state);
+    let request = || Request::post("/api/environment_overview");
+    let rejected = app
+        .clone()
+        .oneshot(request().body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+    let response = app
+        .oneshot(
+            request()
+                .header("authorization", "Bearer test-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["local"]["id"], identity.id.to_string());
+    assert!(value["library"].is_null());
+}
+
+#[tokio::test]
 async fn list_extensions_returns_array() {
     let (state, _tmp) = test_state();
     let app = hk_web::router::build_router(state);

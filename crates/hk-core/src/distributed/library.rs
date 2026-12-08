@@ -1,4 +1,4 @@
-use super::{EnvironmentIdentity, Harness};
+use super::{DiscoveredRoot, EnvironmentIdentity, Harness, inventory::discover_at};
 use crate::{git, sanitize};
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
@@ -15,6 +15,13 @@ const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 pub struct LibrarySnapshot {
     pub revision: String,
     pub manifest: LibraryManifest,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EnvironmentOverview {
+    pub local: Option<EnvironmentIdentity>,
+    pub roots: Vec<DiscoveredRoot>,
+    pub library: Option<LibrarySnapshot>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -164,6 +171,19 @@ impl Library {
     /// Reads the last accepted local revision, including when offline.
     pub fn status(&self) -> Result<LibrarySnapshot> {
         read_snapshot(&self.checkout(), "HEAD")
+    }
+
+    pub fn overview(&self, home: &Path) -> Result<EnvironmentOverview> {
+        let library = match fs::symlink_metadata(self.checkout()) {
+            Ok(_) => Some(self.status()?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        Ok(EnvironmentOverview {
+            local: EnvironmentIdentity::load(&self.data_dir)?,
+            roots: discover_at(home)?,
+            library,
+        })
     }
 
     /// Fetch and accept a validated fast-forward of the currently tracked branch.

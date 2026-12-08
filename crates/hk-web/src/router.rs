@@ -74,6 +74,10 @@ pub fn build_router(state: WebState) -> Router {
         .route("/api/health", get(health))
         // Node identity (web mode multi-node distinction)
         .route("/api/server_info", post(handlers::server::server_info))
+        .route(
+            "/api/environment_overview",
+            post(handlers::server::environment_overview),
+        )
         // Extensions
         .route(
             "/api/list_extensions",

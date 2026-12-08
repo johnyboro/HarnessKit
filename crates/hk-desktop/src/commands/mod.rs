@@ -35,3 +35,16 @@ pub struct AppState {
     pub adapters: Arc<Vec<Box<dyn adapter::AgentAdapter>>>,
     pub pending_clones: Arc<hk_core::install::PendingClones>,
 }
+
+#[tauri::command]
+pub async fn environment_overview()
+-> Result<hk_core::distributed::EnvironmentOverview, hk_core::HkError> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let home = hk_core::home_dir();
+        hk_core::distributed::Library::new(home.join(".harnesskit"))
+            .overview(&home)
+            .map_err(|error| hk_core::HkError::Internal(format!("{error:#}")))
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}

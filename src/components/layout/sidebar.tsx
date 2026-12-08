@@ -3,6 +3,7 @@ import {
   Blocks,
   Bot,
   LayoutDashboard,
+  Network,
   Package,
   Settings,
   Shield,
@@ -21,6 +22,7 @@ const mainNavItems = [
   { to: "/agents", icon: Bot, labelKey: "agents" },
   { to: "/extensions", icon: Blocks, labelKey: "extensions" },
   { to: "/kits", icon: Package, labelKey: "kits" },
+  { to: "/environments", icon: Network, labelKey: "environments" },
   { to: "/audit", icon: Shield, labelKey: "audit" },
   { to: "/marketplace", icon: ShoppingBag, labelKey: "marketplace" },
 ] as const;

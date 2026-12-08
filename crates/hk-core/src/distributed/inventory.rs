@@ -22,14 +22,17 @@ pub struct DiscoveredAsset {
 }
 
 pub fn discover() -> Result<Vec<DiscoveredRoot>> {
-    let home = crate::home_dir();
+    discover_at(&crate::home_dir())
+}
+
+pub(super) fn discover_at(home: &Path) -> Result<Vec<DiscoveredRoot>> {
     let absolute_override = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
     };
     discover_roots(
-        &home,
+        home,
         absolute_override("CODEX_HOME"),
         absolute_override("XDG_CONFIG_HOME"),
         absolute_override("OPENCODE_CONFIG_DIR"),
