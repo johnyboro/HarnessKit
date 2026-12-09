@@ -23,7 +23,7 @@ pub use library::{
 };
 pub use peer::{PeerQuery, PeerStatus, STATUS_PATH as PEER_STATUS_PATH, query_peer};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
-pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference};
+pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference, SkillReviewRequest};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

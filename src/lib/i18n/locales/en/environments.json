@@ -86,5 +86,13 @@
   "peerWasOffline": "The last sync could not fetch the Git library.",
   "peerStaleReport": "The last sync report is for a different Git revision.",
   "peerProfileCounts": "{{current}} current · {{pending}} pending · {{conflicts}} conflicts · {{errors}} errors",
-  "peerNoSync": "This peer has not reported a completed library sync."
+  "peerNoSync": "This peer has not reported a completed library sync.",
+  "reviewSkills": "Review assigned skills",
+  "skillReview": "Skill package review",
+  "loadSkills": "Load desired skills",
+  "sharedSkills": "This destination uses a skill directory that other harnesses may also see.",
+  "noDesiredSkills": "No skills are assigned to this profile.",
+  "activeSkill": "This package includes active content and requires approval of this version.",
+  "previewUnavailable": "Preview unavailable. Inspect this file at the displayed Git revision.",
+  "approveSkill": "Approve and install reviewed package"
 }

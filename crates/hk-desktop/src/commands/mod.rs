@@ -62,6 +62,19 @@ pub async fn query_peer_status(
 }
 
 #[tauri::command]
+pub async fn review_library_skills(
+    request: hk_core::distributed::SkillReviewRequest,
+) -> Result<hk_core::distributed::SkillGroupPlan, hk_core::HkError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hk_core::distributed::Library::new(hk_core::home_dir().join(".harnesskit"))
+            .review_skills(request)
+            .map_err(|error| hk_core::HkError::Validation(error.to_string()))
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}
+
+#[tauri::command]
 pub async fn setup_library(
     setup: hk_core::distributed::LibrarySetup,
 ) -> Result<hk_core::distributed::EnvironmentOverview, hk_core::HkError> {

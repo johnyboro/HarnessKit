@@ -1058,6 +1058,25 @@ fn multi_file_skills_update_atomically_and_preserve_local_bundle_edits() {
     let reviewed = &reviewed["items"][0];
     assert_eq!(reviewed["executable_content"], true);
     assert_eq!(reviewed["files"].as_array().unwrap().len(), 3);
+    let script = library(
+        &home,
+        &[
+            "skills",
+            profile,
+            "--repository",
+            &origin,
+            "--skill-path",
+            "skills/research",
+            "--show-file",
+            "scripts/helper.sh",
+        ],
+    );
+    assert_eq!(script["items"][0]["reviewed_file"], "scripts/helper.sh");
+    assert_eq!(script["items"][0]["sha256"], reviewed["sha256"]);
+    assert_eq!(
+        script["items"][0]["content"],
+        "#!/bin/sh\nprintf 'test\\n'\n"
+    );
     let applied = library(
         &home,
         &[

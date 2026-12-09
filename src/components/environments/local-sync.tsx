@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { transport } from "@/lib/transport";
 import type { LocalRoot, Profile } from "./library-editor";
+import { SkillReview } from "./skill-review";
 
 type Selector = LocalRoot["selector"];
 export type LocalBinding = {
@@ -217,6 +218,12 @@ export function LocalSync({
         binding={bindings[profile]}
         saved={saved}
       />
+      {bindings[profile] && (
+        <SkillReview
+          key={`${profile}:${bindings[profile].selector.root}:${bindings[profile].selector.native_profile ?? ""}`}
+          binding={bindings[profile]}
+        />
+      )}
       <button
         type="button"
         className={button}

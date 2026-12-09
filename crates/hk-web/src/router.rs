@@ -83,6 +83,10 @@ pub fn build_router(state: WebState) -> Router {
             post(handlers::server::query_peer_status),
         )
         .route(
+            "/api/review_library_skills",
+            post(handlers::server::review_library_skills),
+        )
+        .route(
             "/api/environment_overview",
             post(handlers::server::environment_overview),
         )

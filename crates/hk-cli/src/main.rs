@@ -248,6 +248,9 @@ enum LibraryCommand {
         skill_path: Option<String>,
         #[arg(long, requires = "repository")]
         approve_sha256: Option<String>,
+        /// Preview one text file inside the selected Git package
+        #[arg(long, requires = "repository", conflicts_with = "approve_sha256")]
+        show_file: Option<String>,
     },
     /// Export a single allowlisted Codex preference as native TOML
     ExportCodexPreference {
@@ -455,15 +458,21 @@ fn main() -> Result<()> {
                 repository,
                 skill_path,
                 approve_sha256,
+                show_file,
             } => {
                 use hk_core::distributed::{SkillAction, SkillReference};
                 let skill = repository
                     .zip(skill_path)
                     .map(|(repository, path)| SkillReference { repository, path });
-                let action = match (skill.as_ref(), approve_sha256.as_deref()) {
-                    (Some(skill), Some(hash)) => SkillAction::Approve(skill, hash),
-                    (Some(skill), None) => SkillAction::Show(skill),
-                    (None, _) => SkillAction::Plan,
+                let action = match (
+                    skill.as_ref(),
+                    approve_sha256.as_deref(),
+                    show_file.as_deref(),
+                ) {
+                    (Some(skill), Some(hash), _) => SkillAction::Approve(skill, hash),
+                    (Some(skill), None, Some(path)) => SkillAction::ShowFile(skill, path),
+                    (Some(skill), None, None) => SkillAction::Show(skill),
+                    (None, _, _) => SkillAction::Plan,
                 };
                 println!(
                     "{}",

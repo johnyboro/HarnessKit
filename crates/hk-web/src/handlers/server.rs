@@ -5,7 +5,7 @@ use hk_core::HkError;
 use hk_core::distributed::{
     Binding, BindingRequest, DocumentReport, DocumentRequest, EnvironmentAssignments,
     EnvironmentOverview, Library, LibraryDiff, LibraryEdit, LibraryHistoryEntry, LibrarySetup,
-    LibrarySnapshot, PeerQuery, PeerStatus, Reconciliation,
+    LibrarySnapshot, PeerQuery, PeerStatus, Reconciliation, SkillGroupPlan, SkillReviewRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +49,30 @@ pub async fn query_peer_status(
     let response = blocking(move || {
         hk_core::distributed::query_peer(&query.url, &query.token)
             .map_err(|error| HkError::Network(error.to_string()))
+    })
+    .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], response))
+}
+
+pub async fn review_library_skills(
+    State(state): State<WebState>,
+    Json(request): Json<SkillReviewRequest>,
+) -> Result<
+    (
+        [(header::HeaderName, &'static str); 1],
+        Json<SkillGroupPlan>,
+    ),
+    ApiError,
+> {
+    if state.token.is_none() {
+        return Err(ApiError::forbidden(
+            "Skill review and deployment require web token authentication",
+        ));
+    }
+    let response = blocking(move || {
+        Library::new(state.home.join(".harnesskit"))
+            .review_skills(request)
+            .map_err(|error| HkError::Validation(error.to_string()))
     })
     .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], response))

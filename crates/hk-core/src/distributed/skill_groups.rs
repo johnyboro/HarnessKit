@@ -148,6 +148,8 @@ pub struct SkillPlanItem {
     pub destination: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewed_file: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<PackageFile>,
     pub executable_content: bool,
@@ -160,8 +162,35 @@ pub struct SkillPlanItem {
 pub enum SkillAction<'a> {
     Plan,
     Show(&'a SkillReference),
+    ShowFile(&'a SkillReference, &'a str),
     Approve(&'a SkillReference, &'a str),
     Reconcile(&'a BTreeSet<SkillReference>),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillReviewRequest {
+    profile: Uuid,
+    root: String,
+    native_profile: Option<String>,
+    action: SkillReviewAction,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum SkillReviewAction {
+    Plan,
+    Show {
+        skill: SkillReference,
+    },
+    ShowFile {
+        skill: SkillReference,
+        file: String,
+    },
+    Approve {
+        skill: SkillReference,
+        sha256: String,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -246,6 +275,21 @@ fn read_skill_name(text: &str) -> Result<String> {
 }
 
 impl Library {
+    pub fn review_skills(&self, request: SkillReviewRequest) -> Result<SkillGroupPlan> {
+        let action = match &request.action {
+            SkillReviewAction::Plan => SkillAction::Plan,
+            SkillReviewAction::Show { skill } => SkillAction::Show(skill),
+            SkillReviewAction::ShowFile { skill, file } => SkillAction::ShowFile(skill, file),
+            SkillReviewAction::Approve { skill, sha256 } => SkillAction::Approve(skill, sha256),
+        };
+        self.skill_groups(
+            request.profile,
+            &request.root,
+            request.native_profile.as_deref(),
+            action,
+        )
+    }
+
     pub fn skill_groups(
         &self,
         profile: Uuid,
@@ -286,7 +330,10 @@ impl Library {
             &environment.skills,
             &snapshot.manifest.skill_groups,
         );
-        if let SkillAction::Show(skill) | SkillAction::Approve(skill, _) = &action {
+        if let SkillAction::Show(skill)
+        | SkillAction::ShowFile(skill, _)
+        | SkillAction::Approve(skill, _) = &action
+        {
             ensure!(
                 skills.contains(skill),
                 "Skill is not assigned to this profile"
@@ -307,6 +354,7 @@ impl Library {
                 sha256: None,
                 destination: None,
                 content: None,
+                reviewed_file: None,
                 files: Vec::new(),
                 executable_content: false,
                 findings: Vec::new(),
@@ -497,8 +545,18 @@ impl SkillContext<'_> {
         let name = read_skill_name(content)?;
         let hash = package.digest();
         item.executable_content = package.executable_content();
-        if matches!(action, SkillAction::Show(skill) if **skill == item.skill) {
+        let reviewed_file = match action {
+            SkillAction::Show(skill) if **skill == item.skill => Some("SKILL.md"),
+            SkillAction::ShowFile(skill, file) if **skill == item.skill => Some(*file),
+            _ => None,
+        };
+        if reviewed_file.is_some() {
             item.files = package.manifest();
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        if package.files.len() > 1 {
+            item.status = SkillStatus::BundleNeedsManualInstall;
+            return Ok(None);
         }
         item.repository_revision = Some(commit.clone());
         item.sha256 = Some(hash.clone());
@@ -551,7 +609,8 @@ impl SkillContext<'_> {
             && !item.executable_content
             && matches!(action, SkillAction::Reconcile(trusted) if trusted.contains(&item.skill));
         if auto_install
-            || matches!(action, SkillAction::Show(skill) | SkillAction::Approve(skill, _) if **skill == item.skill)
+            || reviewed_file.is_some()
+            || matches!(action, SkillAction::Approve(skill, _) if **skill == item.skill)
         {
             let now = chrono::Utc::now();
             let input = AuditInput {
@@ -593,8 +652,18 @@ impl SkillContext<'_> {
                 })
                 .collect();
         }
-        if matches!(action, SkillAction::Show(skill) if **skill == item.skill) {
-            item.content = Some(content.to_owned());
+        if let Some(path) = reviewed_file {
+            let file = package
+                .files
+                .get(path)
+                .context("Selected file is not part of this package")?;
+            item.reviewed_file = Some(path.to_owned());
+            if file.bytes.len() <= 256 * 1024
+                && let Ok(text) = std::str::from_utf8(&file.bytes)
+                && !text.contains('\0')
+            {
+                item.content = Some(text.to_owned());
+            }
             return Ok(None);
         }
         if let SkillAction::Approve(skill, approved) = action

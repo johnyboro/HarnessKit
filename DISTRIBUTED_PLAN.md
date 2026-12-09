@@ -157,6 +157,8 @@ Use `hk library bind … --trust-skill '<followed-repository-url>#<repository-pa
 
 On Linux and macOS, HarnessKit stages supported multi-file bundles and atomically installs or swaps the complete directory. Package reviews show every file and its digest, and the approval covers all file paths, bytes, and executable modes. Reference, asset, and template files are supported; scripts and other active content require explicit approval of every new bundle revision. Symlinks, submodules, runtime paths, and unsupported files are excluded from this workflow. On other platforms, standalone Markdown remains supported and multi-file bundles use the existing manual installer. A Codex deployment targets `~/.agents/skills`, which OpenCode and other harnesses may also see; the plan marks that location as shared. Local edits to installed skills are reported and are never sent back to their source repositories.
 
+Open **Review assigned skills** under **Local sync and trust** to see desired packages, their source revision, individual text files, and audit findings. Approval submits the digest of the complete reviewed bundle. The CLI can show an individual file with `hk library skills <profile-uuid> --repository <url> --skill-path <directory> --show-file <file>`.
+
 ## Optional live peer status
 
 Start the remote web instance with `hk serve --peer-token-file ~/.harnesskit/peer-token`. The file needs an independently generated token (at least 32 characters) and owner-only permissions on Unix. Keep normal web authentication enabled; the peer token grants access only to the status endpoint. The token is never placed in the Git library.
