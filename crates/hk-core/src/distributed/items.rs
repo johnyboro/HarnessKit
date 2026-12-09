@@ -167,8 +167,12 @@ fn installed(host: &Host<'_>) -> Result<BTreeMap<String, Extension>> {
             let Some(dir) = skill_dir(&row) else {
                 continue;
             };
-            let dir = fs::canonicalize(&dir).unwrap_or(dir);
-            if dir.parent().is_some_and(in_shared_folder) {
+            // The entry may itself be a link to a folder kept elsewhere.
+            let real = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if [&dir, &real]
+                .iter()
+                .any(|path| path.parent().is_some_and(in_shared_folder))
+            {
                 found
                     .entry(format!("skill/{SHARED}/{}", row.name))
                     .or_insert_with(|| row.clone());
