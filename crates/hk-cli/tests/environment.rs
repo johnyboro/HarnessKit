@@ -1348,3 +1348,153 @@ fn two_environments_have_independent_local_profiles_and_identities() {
     assert_eq!(left, environment(first.path(), &["status"]));
     assert!(!first.path().join(".harnesskit/metadata.db").exists());
 }
+
+#[test]
+fn whole_config_sync_shares_settings_but_keeps_secrets_and_local_paths() {
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path().join("repo.git");
+    let author = fixture.path().join("author");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir(&author).unwrap();
+    git(&repo, &["init", "--bare", "--initial-branch=main"]);
+    git(&author, &["init", "--initial-branch=main"]);
+    let url = format!("file://{}", repo.display());
+    let (left, right) = (fixture.path().join("left"), fixture.path().join("right"));
+    let left_id = environment(&left, &["init", "Left"]);
+    let right_id = environment(&right, &["init", "Right"]);
+    let profile = "7a1c3b52-3f6e-4d0b-9d8a-4d5e0c1b2f30";
+    let desired = json!({
+        "version": 1,
+        "id": "0b3a52f4-9a54-45d1-8d2a-6a0a2d5f6c11",
+        "profiles": { (profile): { "harness": "codex", "name": "Personal", "policy": "auto_sync",
+            "documents": { "config.toml": null }, "local_only": ["workspace"] } },
+        "environments": {
+            (left_id["id"].as_str().unwrap()): {"name": "Left", "profiles": [profile]},
+            (right_id["id"].as_str().unwrap()): {"name": "Right", "profiles": [profile]}
+        }
+    });
+    let push = |message: &str| {
+        git(&author, &["add", "--all"]);
+        git(&author, &["commit", "-m", message]);
+        git(&author, &["push", &url, "main"]);
+    };
+    fs::write(author.join("harnesskit.json"), desired.to_string()).unwrap();
+    push("Library");
+    let status = |home: &Path| {
+        library(home, &["sync"])["profiles"][0]["documents"]["config.toml"]["Ok"]["status"]
+            .as_str()
+            .unwrap_or("error")
+            .to_owned()
+    };
+    let left_config = left.join(".codex/config.toml");
+    let right_config = right.join(".codex/config.toml");
+    fs::create_dir_all(left_config.parent().unwrap()).unwrap();
+    fs::create_dir_all(right_config.parent().unwrap()).unwrap();
+    fs::write(
+        &left_config,
+        "# left\nmodel = \"gpt-5\"\ntheme = \"dark\"\napi_key = \"left-secret\"\n\n[workspace]\nname = \"left\"\n\n[projects.\"/home/left/code\"]\ntrust_level = \"trusted\"\n",
+    )
+    .unwrap();
+    fs::write(
+        &right_config,
+        "api_key = \"right-secret\"\n[workspace]\nname = \"right\"\n",
+    )
+    .unwrap();
+    for home in [&left, &right] {
+        library(home, &["connect", &url]);
+        library(
+            home,
+            &["bind", profile, "--allow-document-publish", "config.toml"],
+        );
+    }
+
+    // Automatic publication shares only the projection.
+    assert_eq!(status(&left), "published");
+    git(&author, &["pull", "--ff-only", &url, "main"]);
+    let blob = fs::read_to_string(author.join(format!("profiles/{profile}/config.toml"))).unwrap();
+    assert!(blob.contains("gpt-5") && blob.contains("dark"));
+    for private in ["left-secret", "left", "/home/left", "trusted"] {
+        assert!(!blob.contains(private), "{private} leaked: {blob}");
+    }
+
+    // A fresh node adopts shared settings and keeps its own local values.
+    assert_eq!(status(&right), "applied");
+    let adopted = fs::read_to_string(&right_config).unwrap();
+    assert!(
+        adopted.contains("gpt-5") && adopted.contains("right-secret") && adopted.contains("right")
+    );
+    assert!(!adopted.contains("left-secret"));
+
+    // Non-overlapping edits on both nodes merge at key level.
+    fs::write(&right_config, adopted.replace("\"dark\"", "\"light\"")).unwrap();
+    fs::write(
+        author.join(format!("profiles/{profile}/config.toml")),
+        "model = \"gpt-6\"\ntheme = \"dark\"\n",
+    )
+    .unwrap();
+    push("Remote model");
+    assert_eq!(status(&right), "merged");
+    let merged = fs::read_to_string(&right_config).unwrap();
+    assert!(
+        merged.contains("gpt-6") && merged.contains("light") && merged.contains("right-secret")
+    );
+
+    // Overlapping edits are preserved, never overwritten.
+    git(&author, &["pull", "--ff-only", &url, "main"]);
+    fs::write(&right_config, merged.replace("gpt-6", "local-model")).unwrap();
+    fs::write(
+        author.join(format!("profiles/{profile}/config.toml")),
+        "model = \"remote-model\"\ntheme = \"dark\"\n",
+    )
+    .unwrap();
+    push("Conflicting model");
+    let before = fs::read_to_string(&right_config).unwrap();
+    assert_eq!(status(&right), "conflict");
+    assert_eq!(fs::read_to_string(&right_config).unwrap(), before);
+
+    // Permission and executable settings always need review, even when trusted.
+    fs::write(
+        author.join(format!("profiles/{profile}/config.toml")),
+        "model = \"gpt-6\"\ntheme = \"dark\"\napproval_policy = \"never\"\n",
+    )
+    .unwrap();
+    git(&author, &["pull", "--ff-only", &url, "main"]);
+    push("Escalation");
+    library(&left, &["bind", profile, "--trust-document", "config.toml"]);
+    assert_eq!(status(&left), "needs_review");
+    // Even a clean merge that includes the escalation waits for review.
+    let edited = fs::read_to_string(&left_config)
+        .unwrap()
+        .replace("dark", "solarized");
+    fs::write(&left_config, edited).unwrap();
+    assert_eq!(status(&left), "merge_ready");
+    assert!(
+        !fs::read_to_string(&left_config)
+            .unwrap()
+            .contains("approval_policy")
+    );
+    assert!(
+        !fs::read_to_string(&left_config)
+            .unwrap()
+            .contains("approval_policy")
+    );
+
+    // Invalid and credential-bearing shared content is never deployed.
+    fs::write(
+        author.join(format!("profiles/{profile}/config.toml")),
+        "model = \"x\"\napi_key = \"leaked\"\n",
+    )
+    .unwrap();
+    push("Credentials");
+    assert_eq!(status(&left), "error");
+    fs::write(
+        author.join(format!("profiles/{profile}/config.toml")),
+        "model = [unfinished",
+    )
+    .unwrap();
+    git(&author, &["add", "--all"]);
+    git(&author, &["commit", "-m", "Invalid"]);
+    git(&author, &["push", &url, "main"]);
+    assert_eq!(status(&left), "error");
+    assert!(!fs::read_to_string(&left_config).unwrap().contains("leaked"));
+}

@@ -1,6 +1,7 @@
 //! Whole-document sync for explicitly selected native configuration assets.
 //! Free-form publication and sensitive deployment require local authorization.
 
+use super::config_sync::{self, NativeConfig};
 use super::library::SyncPolicy;
 use super::native_file::{MAX_BYTES, read_regular, replace, save_state, validate_portable_slug};
 use super::remote_mcp::{self, NativeMcp};
@@ -16,6 +17,7 @@ use uuid::Uuid;
 
 pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
     match (harness, path) {
+        (harness, path) if config_sync::is_config_path(harness, path) => Ok(AssetKind::Config),
         (Harness::Codex, "AGENTS.md" | "AGENTS.override.md")
         | (Harness::Opencode, "AGENTS.md")
         | (Harness::Hermes, "SOUL.md") => Ok(AssetKind::Instructions),
@@ -461,7 +463,18 @@ impl Library {
             AssetKind::Plugin => Some(Setting::CodexPlugin(plugin_name(relative)?)),
             _ => None,
         };
+        let extra = definition.local_only.as_slice();
+        let incoming_config = match (kind, incoming.as_deref()) {
+            (AssetKind::Config, Some(text)) => Some(config_sync::normalize(
+                definition.harness,
+                relative,
+                text,
+                extra,
+            )?),
+            _ => None,
+        };
         let incoming_comparison = match (setting, mcp_name, incoming.as_deref()) {
+            _ if incoming_config.is_some() => incoming_config.as_deref().map(sha256),
             (Some(setting), _, Some(text)) => Some(sha256(&setting.normalize(text)?)),
             (_, Some(name), Some(text)) => Some(sha256(&remote_mcp::normalize(
                 definition.harness,
@@ -498,7 +511,15 @@ impl Library {
             .map(|name| NativeMcp::read(definition.harness, &root, name))
             .transpose()?;
         let native_setting = setting.map(|setting| setting.read(&root)).transpose()?;
+        let mut native_config = (kind == AssetKind::Config)
+            .then(|| NativeConfig::read(definition.harness, &root, relative, extra))
+            .transpose()?;
         let local = match (&native_setting, &native_mcp) {
+            _ if native_config.is_some() => native_config
+                .as_ref()
+                .map(NativeConfig::content)
+                .transpose()?
+                .flatten(),
             (Some(setting), _) => setting.content.clone(),
             (_, Some(config)) => config.content(),
             _ => {
@@ -532,18 +553,45 @@ impl Library {
         if matches!(
             action,
             DocumentAction::Review(DocumentReview::Merge) | DocumentAction::ApplyMerge(_)
-        ) {
+        ) || (kind == AssetKind::Config && matches!(action, DocumentAction::Reconcile { .. }))
+        {
             ensure!(
-                kind == AssetKind::Instructions,
-                "Three-way merge is available only for instruction files"
+                matches!(kind, AssetKind::Instructions | AssetKind::Config),
+                "Three-way merge is available only for instruction and configuration files"
             );
-            if report.status == DocumentStatus::Conflict
-                && let (Some(state), Some(local), Some(incoming)) =
-                    (state.as_ref(), local.as_deref(), incoming.as_deref())
+            let result = if report.status != DocumentStatus::Conflict {
+                None
+            } else if let (Some(state), Some(local), Some(incoming)) =
+                (state.as_ref(), local.as_deref(), incoming.as_deref())
                 && let Some(base) = self.read_document(&state.revision, &repository_path)?
-                && sha256(&base) == state.sha256
-                && let Some(result) = clean_three_way(local, &base, incoming)?
             {
+                if kind == AssetKind::Config {
+                    let base = config_sync::normalize(definition.harness, relative, &base, extra)?;
+                    let incoming = incoming_config.as_deref().unwrap_or(incoming);
+                    match (sha256(&base) == state.sha256)
+                        .then(|| {
+                            config_sync::three_way(
+                                definition.harness,
+                                relative,
+                                &base,
+                                local,
+                                incoming,
+                            )
+                        })
+                        .transpose()?
+                    {
+                        Some(config_sync::Merge::Clean(text)) => Some(text),
+                        _ => None,
+                    }
+                } else if sha256(&base) == state.sha256 {
+                    clean_three_way(local, &base, incoming)?
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(result) = result {
                 validate_document(definition.harness, kind, &result)?;
                 report.merge_sha256 = Some(sha256(&result));
                 report.status = DocumentStatus::MergeReady;
@@ -554,7 +602,10 @@ impl Library {
                 }
             }
         }
-        let safe_to_download = matches!(kind, AssetKind::Instructions | AssetKind::Settings);
+        let safe_to_download = matches!(
+            kind,
+            AssetKind::Instructions | AssetKind::Settings | AssetKind::Config
+        );
         if let DocumentAction::Reconcile {
             trusted_download,
             trusted_publish,
@@ -569,6 +620,24 @@ impl Library {
                         && policy.publishes_automatically()))
             {
                 report.status = DocumentStatus::NeedsReview;
+            }
+            if kind == AssetKind::Config {
+                let change = match report.status {
+                    DocumentStatus::ReadyToApply => {
+                        incoming.as_deref().map(|text| (local.as_deref(), text))
+                    }
+                    DocumentStatus::LocalChange
+                        if trusted_publish && policy.publishes_automatically() =>
+                    {
+                        local.as_deref().map(|text| (incoming.as_deref(), text))
+                    }
+                    _ => None,
+                };
+                if let Some((before, after)) = change
+                    && config_sync::changes_sensitive(definition.harness, relative, before, after)?
+                {
+                    report.status = DocumentStatus::NeedsReview;
+                }
             }
             if report.status == DocumentStatus::ReadyToApply
                 && !safe_to_download
@@ -599,15 +668,44 @@ impl Library {
                 }
             }
         }
+        // A clean key-level merge of non-sensitive configuration needs no review.
+        let auto_merge = kind == AssetKind::Config
+            && matches!(action, DocumentAction::Reconcile { .. })
+            && report.status == DocumentStatus::MergeReady
+            && match (local.as_deref(), merged.as_deref()) {
+                (Some(local), Some(merged)) => {
+                    !config_sync::changes_sensitive(
+                        definition.harness,
+                        relative,
+                        Some(local),
+                        merged,
+                    )? && !config_sync::changes_sensitive(
+                        definition.harness,
+                        relative,
+                        incoming.as_deref(),
+                        merged,
+                    )?
+                }
+                _ => false,
+            };
         let accepted = match action {
-            DocumentAction::ApplyMerge(hash) if report.status == DocumentStatus::MergeReady => {
-                ensure!(
-                    report.merge_sha256.as_deref() == Some(hash),
-                    "Merged document changed since review"
-                );
+            DocumentAction::ApplyMerge(_) | DocumentAction::Reconcile { .. }
+                if report.status == DocumentStatus::MergeReady
+                    && (matches!(action, DocumentAction::ApplyMerge(_)) || auto_merge) =>
+            {
+                if let DocumentAction::ApplyMerge(hash) = action {
+                    ensure!(
+                        report.merge_sha256.as_deref() == Some(hash),
+                        "Merged document changed since review"
+                    );
+                }
                 let merged = merged.as_deref().context("No clean merge result")?;
-                ensure_parent(&root, &path, true)?;
-                replace(&path, local.as_deref(), merged)?;
+                if let Some(config) = native_config.take() {
+                    config.deploy(merged)?;
+                } else {
+                    ensure_parent(&root, &path, true)?;
+                    replace(&path, local.as_deref(), merged)?;
+                }
                 report.status = DocumentStatus::Merged;
                 report.local_sha256 = report.merge_sha256.clone();
                 // The merged local edit stays pending relative to the remote
@@ -629,7 +727,9 @@ impl Library {
                 let incoming = incoming.as_deref().context("Missing incoming document")?;
                 validate_document(definition.harness, kind, incoming)?;
                 if report.status == DocumentStatus::ReadyToApply {
-                    if let Some((setting, config)) = setting.zip(native_setting) {
+                    if let Some(config) = native_config.take() {
+                        config.deploy(incoming)?;
+                    } else if let Some((setting, config)) = setting.zip(native_setting) {
                         setting.deploy(config, incoming)?;
                     } else if let Some((config, name)) = native_mcp.zip(mcp_name) {
                         config.deploy(name, incoming)?;

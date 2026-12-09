@@ -155,12 +155,12 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
 }
 
 fn discover_assets(harness: Harness, root: &Path) -> Result<Vec<DiscoveredAsset>> {
-    use AssetKind::{Command, CustomAgent, Instructions, Settings};
+    use AssetKind::{Command, Config, CustomAgent, Instructions};
 
     let (files, directories): (&[(&str, AssetKind)], &[(&str, &str, AssetKind)]) = match harness {
         Harness::Codex => (
             &[
-                ("config.toml", Settings),
+                ("config.toml", Config),
                 ("hooks.json", AssetKind::Hook),
                 ("AGENTS.md", Instructions),
                 ("AGENTS.override.md", Instructions),
@@ -169,8 +169,8 @@ fn discover_assets(harness: Harness, root: &Path) -> Result<Vec<DiscoveredAsset>
         ),
         Harness::Opencode => (
             &[
-                ("opencode.json", Settings),
-                ("opencode.jsonc", Settings),
+                ("opencode.json", Config),
+                ("opencode.jsonc", Config),
                 ("AGENTS.md", Instructions),
             ],
             &[
@@ -180,7 +180,7 @@ fn discover_assets(harness: Harness, root: &Path) -> Result<Vec<DiscoveredAsset>
                 ("command", "md", Command),
             ],
         ),
-        Harness::Hermes => (&[("config.yaml", Settings), ("SOUL.md", Instructions)], &[]),
+        Harness::Hermes => (&[("config.yaml", Config), ("SOUL.md", Instructions)], &[]),
     };
 
     let mut assets = Vec::new();

@@ -119,6 +119,10 @@ pub struct ProfileDefinition {
     /// Exact native relative paths; no globs or project paths.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub documents: BTreeMap<String, Option<SyncPolicy>>,
+    /// Extra dotted key patterns (`*` matches one segment) that stay local in
+    /// whole-config documents, in addition to the built-in credential rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_only: Vec<String>,
     #[serde(default, skip_serializing_if = "SkillSelection::is_empty")]
     pub skills: SkillSelection,
 }
@@ -203,6 +207,28 @@ impl LibraryManifest {
             for path in profile.documents.keys() {
                 super::documents::document_kind(profile.harness, path)
                     .with_context(|| format!("Unsupported document in profile {id}"))?;
+            }
+            for pattern in &profile.local_only {
+                super::config_sync::validate_pattern(pattern)
+                    .with_context(|| format!("Invalid local_only entry in profile {id}"))?;
+            }
+            // A whole-config document owns the file, so narrower fragments of
+            // the same file would have two competing owners.
+            if profile
+                .documents
+                .keys()
+                .any(|path| super::config_sync::is_config_path(profile.harness, path))
+            {
+                ensure!(
+                    profile.assets.is_empty()
+                        && profile.documents.keys().all(|path| {
+                            super::config_sync::is_config_path(profile.harness, path)
+                                || !(path.starts_with("mcp/")
+                                    || path.starts_with("plugins/")
+                                    || path.starts_with("settings/"))
+                        }),
+                    "Profile {id} tracks a whole configuration file and cannot also track fragments of it"
+                );
             }
             profile.skills.validate(&self.skill_groups)?;
         }
@@ -509,6 +535,7 @@ impl Library {
                                 assets: Vec::new(),
                                 asset_policies: BTreeMap::new(),
                                 documents: BTreeMap::new(),
+                                local_only: Vec::new(),
                                 skills: SkillSelection::default(),
                             }
                         };

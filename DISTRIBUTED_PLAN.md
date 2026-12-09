@@ -151,6 +151,17 @@ Hermes profiles can track `"mcp/research.yaml"` with a native `mcp_servers: { re
 
 Hermes profiles can track `"settings/max-turns.yaml"` with `agent: { max_turns: 75 }`. The bounded integer is the only shared value. Codex profiles can track `"plugins/example@local.toml"` with `[plugins."example@local"]` and `enabled = true`. This only updates the declaration; it does not install plugins or configure marketplaces. A change to the declaration requires explicit review even with standing trust. Both projections preserve unrelated native settings.
 
+### Whole configuration files
+
+A profile can track an entire native configuration file: `config.toml` (Codex), `config.yaml` (Hermes) or `opencode.json`/`opencode.jsonc` (OpenCode), for example `"documents": {"config.toml": "manual"}`. The file is never copied verbatim. HarnessKit parses it and splits it into a **shared projection** and **local-only values**:
+
+- Local-only by default: anything whose key suggests credentials (`key`, `token`, `secret`, `password`, `auth`, `cookie`, `header(s)`, `env`, `oauth`, ...), and machine-specific absolute paths. A profile can add dotted patterns in `local_only`, where `*` matches one segment, such as `"mcp_servers.*.cwd"` or `"projects"`.
+- Only the projection is hashed, published and compared, so a different API key or home directory on another machine is never drift.
+- Deployment edits just the changed projected keys inside the live file. Local-only values and, for TOML and JSONC, comments survive. A deployment is rejected if the local-only part would differ afterwards.
+- Settings that change what code runs or what is permitted (sandbox, approvals, permissions, hooks, plugins, MCP, providers, URLs, shell and similar) are sensitive: they follow the standing-trust rules for hooks and MCP and need explicit review otherwise.
+- Conflicts use a three-way merge on the projection. A clean merge is validated before deployment; an unsafe one preserves both versions and is reported. Conflict markers never reach the live file.
+- A profile that tracks a whole config file cannot also track fragments (`mcp/`, `plugins/`, `settings/`) of the same file, so there is a single owner for each setting.
+
 ### Recovering a sync
 
 - If Git is offline, `hk library status` shows the last accepted revision. Check the `fetch_error` in `hk library sync`; rerun sync once the remote is reachable.

@@ -2,6 +2,7 @@
 
 mod bindings;
 mod codex_mcp;
+mod config_sync;
 mod documents;
 mod hermes_mcp;
 mod hermes_yaml;
@@ -68,6 +69,7 @@ pub struct RootSelector {
 #[serde(rename_all = "snake_case")]
 pub enum AssetKind {
     Settings,
+    Config,
     Instructions,
     CustomAgent,
     Command,
