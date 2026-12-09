@@ -42,6 +42,8 @@ export interface Extension {
    *  rows scanned before transport tracking (DB v9) — treat absent as
    *  stdio for gating purposes. */
   mcp_transport?: McpTransport;
+  /** Present only when viewing All environments: this item on each one. */
+  environments?: import("./all-environments").EnvironmentPresence[];
 }
 
 export type McpTransport = "stdio" | "http" | "sse";
@@ -87,6 +89,8 @@ export interface GroupedExtension {
   installed_at: string;
   updated_at: string;
   instances: Extension[];
+  /** Only when viewing All environments: presence on each environment. */
+  environments?: import("./all-environments").EnvironmentPresence[];
 }
 
 /** Extract owner/repo from a source URL (e.g. "github.com/alice/repo" → "alice/repo"). */

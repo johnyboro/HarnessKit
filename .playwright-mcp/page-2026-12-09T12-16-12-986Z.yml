@@ -1,0 +1,199 @@
+- generic [ref=f1e904]:
+  - complementary [ref=f1e905]:
+    - generic [ref=f1e907]:
+      - heading "HarnessKit" [level=1] [ref=f1e908]
+      - paragraph [ref=f1e909]: t3-dev-box
+    - navigation [ref=f1e911]:
+      - link "Overview" [ref=f1e912] [cursor=pointer]:
+        - /url: "#/"
+      - link "Agents" [ref=f1e918] [cursor=pointer]:
+        - /url: "#/agents"
+      - link "Extensions" [ref=f1e922] [cursor=pointer]:
+        - /url: "#/extensions"
+      - link "Kits" [ref=f1e926] [cursor=pointer]:
+        - /url: "#/kits"
+      - link "Environments" [ref=f1e931] [cursor=pointer]:
+        - /url: "#/environments"
+      - link "Audit" [ref=f1e937] [cursor=pointer]:
+        - /url: "#/audit"
+      - link "Marketplace" [ref=f1e940] [cursor=pointer]:
+        - /url: "#/marketplace"
+      - button "Switch scope, currently Global" [ref=f1e946] [cursor=pointer]:
+        - generic [ref=f1e949]: Global
+      - link "Settings" [ref=f1e952] [cursor=pointer]:
+        - /url: "#/settings"
+  - main [ref=f1e957]:
+    - generic [ref=f1e959]:
+      - generic [ref=f1e960]:
+        - heading "18 agents / 9 extensions" [level=2] [ref=f1e962]:
+          - generic [ref=f1e963]:
+            - generic [aria-hidden] [ref=f1e964]: ">"
+            - generic [ref=f1e965]: hk status
+          - generic [ref=f1e966]:
+            - generic [ref=f1e967]:
+              - generic [ref=f1e968]: "18"
+              - generic [ref=f1e969]: agents
+            - generic [aria-hidden] [ref=f1e970]: /
+            - generic [ref=f1e971]:
+              - generic [ref=f1e972]: "09"
+              - generic [ref=f1e973]: extensions
+        - generic [ref=f1e974]:
+          - generic [ref=f1e975]:
+            - generic [ref=f1e980]: "8"
+            - generic [ref=f1e981]: skills
+          - generic [ref=f1e982]:
+            - generic [ref=f1e986]: "1"
+            - generic [ref=f1e987]: MCP server
+        - generic [ref=f1e988]:
+          - button "Claude Code 0 ext." [ref=f1e989] [cursor=pointer]:
+            - generic [ref=f1e1007]:
+              - generic [ref=f1e1008]: Claude Code
+              - generic [ref=f1e1009]: 0 ext.
+          - button "Codex 9 ext." [ref=f1e1010] [cursor=pointer]:
+            - generic [ref=f1e1017]:
+              - generic [ref=f1e1018]: Codex
+              - generic [ref=f1e1019]: 9 ext.
+          - button "Gemini CLI 0 ext." [ref=f1e1020] [cursor=pointer]:
+            - generic [ref=f1e1031]:
+              - generic [ref=f1e1032]: Gemini CLI
+              - generic [ref=f1e1033]: 0 ext.
+          - button "Cursor 0 ext." [ref=f1e1034] [cursor=pointer]:
+            - generic [ref=f1e1041]:
+              - generic [ref=f1e1042]: Cursor
+              - generic [ref=f1e1043]: 0 ext.
+          - button "Antigravity 0 ext." [ref=f1e1044] [cursor=pointer]:
+            - generic [ref=f1e1074]:
+              - generic [ref=f1e1075]: Antigravity
+              - generic [ref=f1e1076]: 0 ext.
+          - button "Copilot 0 ext." [ref=f1e1077] [cursor=pointer]:
+            - generic [ref=f1e1091]:
+              - generic [ref=f1e1092]: Copilot
+              - generic [ref=f1e1093]: 0 ext.
+          - button "Devin Desktop 0 ext." [ref=f1e1094] [cursor=pointer]:
+            - generic [ref=f1e1108]:
+              - generic [ref=f1e1109]: Devin Desktop
+              - generic [ref=f1e1110]: 0 ext.
+          - button "OpenCode 8 ext." [ref=f1e1111] [cursor=pointer]:
+            - generic [ref=f1e1129]:
+              - generic [ref=f1e1130]: OpenCode
+              - generic [ref=f1e1131]: 8 ext.
+          - button "Hermes 0 ext." [ref=f1e1132] [cursor=pointer]:
+            - generic [ref=f1e1143]:
+              - generic [ref=f1e1144]: Hermes
+              - generic [ref=f1e1145]: 0 ext.
+          - button "Kiro 0 ext." [ref=f1e1146] [cursor=pointer]:
+            - generic [ref=f1e1158]:
+              - generic [ref=f1e1159]: Kiro
+              - generic [ref=f1e1160]: 0 ext.
+          - button "Oh My Pi 0 ext." [ref=f1e1161] [cursor=pointer]:
+            - generic [ref=f1e1168]:
+              - generic [ref=f1e1169]: Oh My Pi
+              - generic [ref=f1e1170]: 0 ext.
+          - button "DeepSeek 0 ext." [ref=f1e1171] [cursor=pointer]:
+            - generic [ref=f1e1186]:
+              - generic [ref=f1e1187]: DeepSeek
+              - generic [ref=f1e1188]: 0 ext.
+          - button "Grok Build 0 ext." [ref=f1e1189] [cursor=pointer]:
+            - generic [ref=f1e1199]:
+              - generic [ref=f1e1200]: Grok Build
+              - generic [ref=f1e1201]: 0 ext.
+          - button "Qoder 0 ext." [ref=f1e1202] [cursor=pointer]:
+            - generic [ref=f1e1208]:
+              - generic [ref=f1e1209]: Qoder
+              - generic [ref=f1e1210]: 0 ext.
+          - button "Qoder CN 0 ext." [ref=f1e1211] [cursor=pointer]:
+            - generic [ref=f1e1218]:
+              - generic [ref=f1e1219]: Qoder CN
+              - generic [ref=f1e1220]: 0 ext.
+          - button "OpenClaw 0 ext." [ref=f1e1221] [cursor=pointer]:
+            - generic [ref=f1e1239]:
+              - generic [ref=f1e1240]: OpenClaw
+              - generic [ref=f1e1241]: 0 ext.
+          - button "Penguin 0 ext." [ref=f1e1242] [cursor=pointer]:
+            - generic [ref=f1e1264]:
+              - generic [ref=f1e1265]: Penguin
+              - generic [ref=f1e1266]: 0 ext.
+          - button "Pi 0 ext." [ref=f1e1267] [cursor=pointer]:
+            - generic [ref=f1e1281]:
+              - generic [ref=f1e1282]: Pi
+              - generic [ref=f1e1283]: 0 ext.
+      - generic [ref=f1e1284]:
+        - heading "Tip of the day" [level=3] [ref=f1e1285]
+        - paragraph [ref=f1e1290]:
+          - text: Type / in Claude Code to open the command menu, then keep typing to filter. The / menu shows both built-in commands and bundled skills like /simplify.
+          - link "Claude Code" [ref=f1e1291] [cursor=pointer]:
+            - /url: https://code.claude.com/docs/en/interactive-mode
+      - generic [ref=f1e1292]:
+        - generic [ref=f1e1293]:
+          - heading "Agent activity" [level=3] [ref=f1e1294]
+          - generic [ref=f1e1295]:
+            - button ".claude.json Claude Code · Modified Just now" [ref=f1e1296] [cursor=pointer]:
+              - generic [ref=f1e1302]:
+                - generic [ref=f1e1303]: .claude.json
+                - generic [ref=f1e1304]: Claude Code · Modified Just now
+            - button "settings.json Claude Code · Modified 37m ago" [ref=f1e1305] [cursor=pointer]:
+              - generic [ref=f1e1311]:
+                - generic [ref=f1e1312]: settings.json
+                - generic [ref=f1e1313]: Claude Code · Modified 37m ago
+            - button "config.toml Codex · Modified 2d ago" [ref=f1e1314] [cursor=pointer]:
+              - generic [ref=f1e1320]:
+                - generic [ref=f1e1321]: config.toml
+                - generic [ref=f1e1322]: Codex · Modified 2d ago
+            - button "opencode.json OpenCode · Modified 2d ago" [ref=f1e1323] [cursor=pointer]:
+              - generic [ref=f1e1329]:
+                - generic [ref=f1e1330]: opencode.json
+                - generic [ref=f1e1331]: OpenCode · Modified 2d ago
+        - generic [ref=f1e1332]:
+          - heading "Recently installed" [level=3] [ref=f1e1333]
+          - generic [ref=f1e1334]:
+            - button "deep-research SKILL · Installed 2d ago" [ref=f1e1335] [cursor=pointer]:
+              - generic [ref=f1e1341]:
+                - generic [ref=f1e1342]: deep-research
+                - generic [ref=f1e1343]: SKILL · Installed 2d ago
+            - button "github-deep-research SKILL · Installed 2d ago" [ref=f1e1344] [cursor=pointer]:
+              - generic [ref=f1e1350]:
+                - generic [ref=f1e1351]: github-deep-research
+                - generic [ref=f1e1352]: SKILL · Installed 2d ago
+            - button "literature-review SKILL · Installed 2d ago" [ref=f1e1353] [cursor=pointer]:
+              - generic [ref=f1e1359]:
+                - generic [ref=f1e1360]: literature-review
+                - generic [ref=f1e1361]: SKILL · Installed 2d ago
+            - button "meta-research SKILL · Installed 2d ago" [ref=f1e1362] [cursor=pointer]:
+              - generic [ref=f1e1368]:
+                - generic [ref=f1e1369]: meta-research
+                - generic [ref=f1e1370]: SKILL · Installed 2d ago
+            - button "citation-verification SKILL · Installed 2d ago" [ref=f1e1371] [cursor=pointer]:
+              - generic [ref=f1e1377]:
+                - generic [ref=f1e1378]: citation-verification
+                - generic [ref=f1e1379]: SKILL · Installed 2d ago
+            - button "brightdata-mcp SKILL · Installed 2d ago" [ref=f1e1380] [cursor=pointer]:
+              - generic [ref=f1e1386]:
+                - generic [ref=f1e1387]: brightdata-mcp
+                - generic [ref=f1e1388]: SKILL · Installed 2d ago
+            - button "t3-administration SKILL · Installed 2d ago" [ref=f1e1389] [cursor=pointer]:
+              - generic [ref=f1e1395]:
+                - generic [ref=f1e1396]: t3-administration
+                - generic [ref=f1e1397]: SKILL · Installed 2d ago
+            - button "shared-skills-smoke-test SKILL · Installed 2d ago" [ref=f1e1398] [cursor=pointer]:
+              - generic [ref=f1e1404]:
+                - generic [ref=f1e1405]: shared-skills-smoke-test
+                - generic [ref=f1e1406]: SKILL · Installed 2d ago
+      - generic [ref=f1e1407]:
+        - heading "Quick actions" [level=3] [ref=f1e1408]
+        - generic [ref=f1e1409]:
+          - button "View Agents Manage agent configs" [ref=f1e1410] [cursor=pointer]:
+            - generic [ref=f1e1415]:
+              - generic [ref=f1e1416]: View Agents
+              - generic [ref=f1e1417]: Manage agent configs
+          - button "Run Audit Scan for security issues" [ref=f1e1418] [cursor=pointer]:
+            - generic [ref=f1e1422]:
+              - generic [ref=f1e1423]: Run Audit
+              - generic [ref=f1e1424]: Scan for security issues
+          - button "Check Updates Check for extension updates" [ref=f1e1425] [cursor=pointer]:
+            - generic [ref=f1e1432]:
+              - generic [ref=f1e1433]: Check Updates
+              - generic [ref=f1e1434]: Check for extension updates
+          - button "Marketplace Discover skills, CLI and MCP" [ref=f1e1435] [cursor=pointer]:
+            - generic [ref=f1e1440]:
+              - generic [ref=f1e1441]: Marketplace
+              - generic [ref=f1e1442]: Discover skills, CLI and MCP

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AssignmentHistory } from "@/components/environments/assignment-history";
 import { DocumentReview } from "@/components/environments/document-review";
+import { EnvironmentList } from "@/components/environments/environment-list";
 import {
   LibraryEditor,
   type LibrarySnapshot,
@@ -17,6 +18,7 @@ import {
   type RegisteredRoot,
   RootRegistry,
 } from "@/components/environments/root-registry";
+import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
 import { transport } from "@/lib/transport";
 
 type EnvironmentOverview = {
@@ -201,9 +203,8 @@ function AssignmentEditor({
   );
 }
 
-export default function EnvironmentsPage() {
+export function SharedLibrary() {
   const { t } = useTranslation("environments");
-  const { t: navigation } = useTranslation("navigation");
   const [overview, setOverview] = useState<EnvironmentOverview>();
   const [error, setError] = useState<string>();
   const [selected, setSelected] = useState("");
@@ -259,13 +260,13 @@ export default function EnvironmentsPage() {
       : [];
 
   return (
-    <div className="space-y-5 p-6">
+    <div className="space-y-4">
       <header className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold">
-            {navigation("environments")}
-          </h1>
-          <p className="text-sm text-muted-foreground">{t("description")}</p>
+          <h2 className="text-lg font-semibold">{t("library.title")}</h2>
+          <p className="text-sm text-muted-foreground">
+            {t("library.description")}
+          </p>
         </div>
         <button
           type="button"
@@ -444,6 +445,26 @@ export default function EnvironmentsPage() {
             )}
           </section>
         </div>
+      )}
+    </div>
+  );
+}
+
+export default function EnvironmentsPage() {
+  const { t } = useTranslation("environments");
+  const { t: navigation } = useTranslation("navigation");
+  const all = getEnvironmentTarget() === ALL_TARGET;
+  return (
+    <div className="space-y-8 p-6">
+      <header>
+        <h1 className="text-2xl font-semibold">{navigation("environments")}</h1>
+        <p className="text-sm text-muted-foreground">{t("description")}</p>
+      </header>
+      <EnvironmentList />
+      {all ? (
+        <p className="text-sm text-muted-foreground">{t("library.pickOne")}</p>
+      ) : (
+        <SharedLibrary />
       )}
     </div>
   );

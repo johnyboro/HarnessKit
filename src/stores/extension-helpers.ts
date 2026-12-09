@@ -204,9 +204,37 @@ export function buildGroups(extensions: Extension[]): GroupedExtension[] {
         first.updated_at,
       ),
       instances,
+      environments: mergePresence(instances),
     });
   }
   return groups;
+}
+
+/** Per-environment presence across a group's instances (All environments only). */
+function mergePresence(
+  instances: Extension[],
+): GroupedExtension["environments"] {
+  if (!instances.some((e) => e.environments)) return undefined;
+  const byId = new Map<
+    string,
+    NonNullable<GroupedExtension["environments"]>[number]
+  >();
+  for (const inst of instances) {
+    for (const env of inst.environments ?? []) {
+      const seen = byId.get(env.id);
+      byId.set(
+        env.id,
+        seen
+          ? {
+              ...seen,
+              present: seen.present || env.present,
+              enabled: seen.enabled || env.enabled,
+            }
+          : env,
+      );
+    }
+  }
+  return Array.from(byId.values());
 }
 
 /** `instance id -> the groupKey buildGroups actually assigned it`.

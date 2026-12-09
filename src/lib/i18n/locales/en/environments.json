@@ -1,5 +1,5 @@
 {
-  "description": "Review shared assignments and native configuration roots.",
+  "description": "Connect other machines and switch which one you are viewing.",
   "reload": "Reload local view",
   "loading": "Loading environments…",
   "local": "Local discovery",
@@ -99,5 +99,38 @@
   "registerRoot": "Register native root",
   "rootName": "Local root name",
   "rootPath": "Absolute native configuration path",
-  "forgetRoot": "Forget registration (keep files)"
+  "forgetRoot": "Forget registration (keep files)",
+  "switcher": {
+    "all": "All environments",
+    "online": "Online",
+    "offline": "Offline",
+    "manage": "Manage environments…",
+    "aria": "Environment: {{label}}. Switch environment"
+  },
+  "mixed": "Mixed",
+  "onCount": "{{on}} of {{total}}",
+  "envTooltipOn": "Enabled on: {{names}}",
+  "nodes": {
+    "title": "Environments",
+    "description": "Machines running HarnessKit. Pick one in the sidebar to browse and manage it, or choose All environments to compare them.",
+    "add": "Add environment",
+    "addTitle": "Connect an environment",
+    "name": "Name",
+    "url": "Address",
+    "token": "Access token",
+    "tokenHelp": "Printed by hk serve on that machine, and stored in ~/.harnesskit/web-token. Kept on this machine only.",
+    "connect": "Connect",
+    "connecting": "Connecting…",
+    "cancel": "Cancel",
+    "view": "View",
+    "thisMachine": "This machine",
+    "remove": "Remove {{name}}",
+    "confirmRemove": "Remove {{name}}? Nothing on that machine changes.",
+    "empty": "No other environments yet. Add one to switch between machines and compare them."
+  },
+  "library": {
+    "title": "Shared library",
+    "description": "Optional Git repository that keeps chosen settings identical across environments, with history and offline catch-up.",
+    "pickOne": "Select a single environment to manage its shared library."
+  }
 }

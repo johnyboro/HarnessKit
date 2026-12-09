@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { NavLink } from "react-router-dom";
 import { isDesktop } from "@/lib/transport";
 import { useServerInfo } from "@/lib/use-server-info";
+import { EnvironmentSwitcher } from "./environment-switcher";
 import { ScopeSwitcher } from "./scope-switcher";
 import { UpdateCard } from "./update-card";
 import { WebUpdateCard } from "./web-update-card";
@@ -84,13 +85,8 @@ export function Sidebar() {
         <h1 className="text-lg font-bold tracking-tight text-sidebar-foreground">
           HarnessKit
         </h1>
-        {serverInfo?.nodeName && (
-          <p
-            className="mt-0.5 truncate text-xs text-sidebar-foreground/50"
-            title={serverInfo.nodeName}
-          >
-            {serverInfo.nodeName}
-          </p>
+        {!isDesktop() && (
+          <EnvironmentSwitcher localName={serverInfo?.nodeName ?? ""} />
         )}
       </div>
 

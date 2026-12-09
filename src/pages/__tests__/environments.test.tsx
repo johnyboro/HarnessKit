@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { transport } from "@/lib/transport";
-import EnvironmentsPage from "../environments";
+import { SharedLibrary as EnvironmentsPage } from "../environments";
 
 vi.mock("@/lib/transport", () => ({ transport: vi.fn() }));
 

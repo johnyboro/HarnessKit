@@ -40,6 +40,7 @@ export function ExtensionTable({
 }) {
   const { t } = useTranslation("extensions");
   const { t: tc } = useTranslation("common");
+  const { t: te } = useTranslation("environments");
   const agentOrder = useAgentStore((s) => s.agentOrder);
   const agents = useAgentStore((s) => s.agents);
   const enabledAgents = useMemo(() => enabledAgentSet(agents), [agents]);
@@ -222,6 +223,36 @@ export function ExtensionTable({
         header: () => t("table.headers.status"),
         cell: (info) => {
           const ext = info.row.original;
+          if (ext.environments) {
+            const on = ext.environments.filter((env) => env.enabled);
+            const total = ext.environments.length;
+            const state =
+              on.length === total ? "all" : on.length === 0 ? "none" : "mixed";
+            return (
+              <span
+                title={
+                  on.length
+                    ? te("envTooltipOn", {
+                        names: on.map((env) => env.name).join(", "),
+                      })
+                    : undefined
+                }
+                className={
+                  state === "all"
+                    ? "rounded-full px-2.5 py-0.5 text-xs font-medium bg-primary/15 text-primary"
+                    : state === "mixed"
+                      ? "rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                      : "rounded-full px-2.5 py-0.5 text-xs font-medium bg-muted text-muted-foreground"
+                }
+              >
+                {state === "all"
+                  ? t("table.enabled")
+                  : state === "none"
+                    ? t("table.disabled")
+                    : `${te("mixed")} · ${te("onCount", { on: on.length, total })}`}
+              </span>
+            );
+          }
           return (
             <button
               onClick={async (e) => {
@@ -266,6 +297,7 @@ export function ExtensionTable({
       scope,
       rowLabel,
       t,
+      te,
     ],
   );
   const sorting = useExtensionStore((s) => s.tableSorting) as SortingState;

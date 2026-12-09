@@ -575,3 +575,98 @@ async fn list_skill_files_missing_path_is_not_found() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+async fn serve_node(state: WebState) -> String {
+    let app = hk_web::router::build_router(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+async fn post(url: &str, token: &str, body: serde_json::Value) -> (u16, String) {
+    let response = reqwest::Client::new()
+        .post(url)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    (response.status().as_u16(), response.text().await.unwrap())
+}
+
+#[tokio::test]
+async fn one_node_can_browse_another_without_exposing_its_token() {
+    let (mut remote, _remote_tmp) = test_state();
+    remote.token = Some("remote-secret".into());
+    remote.node_name = "remote-box".into();
+    let remote_url = serve_node(remote).await;
+
+    let (mut local, _local_tmp) = test_state();
+    local.token = Some("local-secret".into());
+    let local_url = serve_node(local).await;
+
+    // A wrong credential is refused when adding, and nothing is saved.
+    let (status, _) = post(
+        &format!("{local_url}/api/add_node"),
+        "local-secret",
+        serde_json::json!({"name": "remote", "url": remote_url, "token": "wrong"}),
+    )
+    .await;
+    assert_ne!(status, 200);
+    let (_, nodes) = post(
+        &format!("{local_url}/api/list_nodes"),
+        "local-secret",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(nodes, "[]");
+
+    let (status, added) = post(
+        &format!("{local_url}/api/add_node"),
+        "local-secret",
+        serde_json::json!({"name": "remote", "url": remote_url, "token": "remote-secret"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{added}");
+    let id = serde_json::from_str::<serde_json::Value>(&added).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!added.contains("remote-secret"));
+
+    // The browser sees the remote node's identity through the local server.
+    let (status, info) = post(
+        &format!("{local_url}/api/node/{id}/server_info"),
+        "local-secret",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(info.contains("remote-box"));
+
+    // Registry commands are never forwarded, and forwards cannot be chained.
+    let (status, _) = post(
+        &format!("{local_url}/api/node/{id}/add_node"),
+        "local-secret",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, 403);
+    // The local token does not unlock the forwarding endpoint on its own.
+    let (status, _) = post(
+        &format!("{local_url}/api/node/{id}/server_info"),
+        "remote-secret",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, 401);
+
+    let (_, listed) = post(
+        &format!("{local_url}/api/list_nodes"),
+        "local-secret",
+        serde_json::json!({}),
+    )
+    .await;
+    assert!(!listed.contains("remote-secret"));
+}

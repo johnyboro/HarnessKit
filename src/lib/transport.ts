@@ -4,6 +4,19 @@
  * In Tauri: uses IPC invoke(). In browser: uses HTTP POST to /api/{command}.
  */
 
+import {
+  type EnvironmentResult,
+  isMergeable,
+  mergeResults,
+} from "./all-environments";
+import {
+  ALL_TARGET,
+  getEnvironmentTarget,
+  LOCAL_ONLY_COMMANDS,
+  LOCAL_TARGET,
+  READ_COMMAND,
+} from "./environment-target";
+
 // Tauri v2 injects __TAURI_INTERNALS__ on the window object
 const isTauri =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -29,7 +42,69 @@ export async function transport<T>(
     const invoke = await tauriInvokePromise;
     return invoke(command, args) as Promise<T>;
   }
-  return httpInvoke<T>(command, args);
+  const target = getEnvironmentTarget();
+  if (target === LOCAL_TARGET || LOCAL_ONLY_COMMANDS.has(command)) {
+    return httpInvoke<T>(command, args);
+  }
+  if (target === ALL_TARGET) return allEnvironments<T>(command, args);
+  return httpInvoke<T>(command, args, target);
+}
+
+/** Run a command on every registered environment (and this one) and merge. */
+async function allEnvironments<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  if (command === "scan_and_sync") {
+    // A rescan only refreshes each machine's own inventory, so it is safe on
+    // all of them. The local result is returned to the page.
+    const nodes = await httpInvoke<{ id: string }[]>("list_nodes", {});
+    const [local] = await Promise.all([
+      httpInvoke<T>(command, args),
+      ...nodes.map((n) =>
+        httpInvoke<unknown>(command, args, n.id).catch(() => undefined),
+      ),
+    ]);
+    return local;
+  }
+  if (!isMergeable(command)) {
+    if (READ_COMMAND.test(command)) return httpInvoke<T>(command, args);
+    throw JSON.stringify({
+      kind: "Validation",
+      message:
+        "Select a single environment to make changes. Changes are not applied to all environments at once.",
+    });
+  }
+  const nodes = await httpInvoke<{ id: string; name: string }[]>(
+    "list_nodes",
+    {},
+  );
+  const self = await httpInvoke<{ node_name: string }>("server_info", {});
+  const asked: { id: string; name: string; node?: string }[] = [
+    { id: "local", name: self.node_name },
+    ...nodes.map((n) => ({ id: n.id, name: n.name, node: n.id })),
+  ];
+  const results: EnvironmentResult<unknown>[] = await Promise.all(
+    asked.map(async (entry) => {
+      try {
+        return {
+          id: entry.id,
+          name: entry.name,
+          value: await httpInvoke<unknown>(command, args, entry.node),
+        };
+      } catch (error) {
+        return {
+          id: entry.id,
+          name: entry.name,
+          error: typeof error === "string" ? error : String(error),
+        };
+      }
+    }),
+  );
+  if (results.every((r) => r.value === undefined)) {
+    throw results[0]?.error ?? "No environment responded";
+  }
+  return mergeResults(command, results) as T;
 }
 
 /** Token for authenticated web mode — set by the login page or URL param */
@@ -77,6 +152,7 @@ function toSnakeKeys(obj: Record<string, unknown>): Record<string, unknown> {
 async function httpInvoke<T>(
   command: string,
   args?: Record<string, unknown>,
+  node?: string,
 ): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -86,7 +162,8 @@ async function httpInvoke<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`/api/${command}`, {
+  const path = node ? `/api/node/${node}/${command}` : `/api/${command}`;
+  const response = await fetch(path, {
     method: "POST",
     headers,
     body: JSON.stringify(toSnakeKeys(args ?? {})),

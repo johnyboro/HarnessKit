@@ -1,0 +1,121 @@
+- generic [ref=f3e4]:
+  - complementary [ref=f3e5]:
+    - generic [ref=f3e7]:
+      - heading "HarnessKit" [level=1] [ref=f3e8]
+      - 'button "Environment: MiniPC. Switch environment" [ref=f3e10] [cursor=pointer]':
+        - generic [ref=f3e13]: MiniPC
+    - navigation [ref=f3e18]:
+      - link "Overview" [ref=f3e19] [cursor=pointer]:
+        - /url: "#/"
+      - link "Agents" [ref=f3e25] [cursor=pointer]:
+        - /url: "#/agents"
+      - link "Extensions" [ref=f3e29] [cursor=pointer]:
+        - /url: "#/extensions"
+      - link "Kits" [ref=f3e33] [cursor=pointer]:
+        - /url: "#/kits"
+      - link "Environments" [ref=f3e38] [cursor=pointer]:
+        - /url: "#/environments"
+      - link "Audit" [ref=f3e44] [cursor=pointer]:
+        - /url: "#/audit"
+      - link "Marketplace" [ref=f3e47] [cursor=pointer]:
+        - /url: "#/marketplace"
+      - button "Switch scope, currently Global" [ref=f3e53] [cursor=pointer]:
+        - generic [ref=f3e56]: Global
+      - link "Settings" [ref=f3e59] [cursor=pointer]:
+        - /url: "#/settings"
+  - main [ref=f3e64]:
+    - generic [ref=f3e66]:
+      - generic [ref=f3e67]:
+        - heading "Environments" [level=1] [ref=f3e68]
+        - paragraph [ref=f3e69]: Connect other machines and switch which one you are viewing.
+      - generic [ref=f3e70]:
+        - generic [ref=f3e71]:
+          - generic [ref=f3e72]:
+            - heading "Environments" [level=2] [ref=f3e73]
+            - paragraph [ref=f3e74]: Machines running HarnessKit. Pick one in the sidebar to browse and manage it, or choose All environments to compare them.
+          - button "Add environment" [ref=f3e75] [cursor=pointer]
+        - list [ref=f3e77]:
+          - listitem [ref=f3e78]:
+            - generic [ref=f3e81]:
+              - paragraph [ref=f3e82]: t3-dev-box
+              - paragraph [ref=f3e83]: This machine
+            - generic [ref=f3e84]: Online
+            - button "View" [ref=f3e86] [cursor=pointer]
+          - listitem [ref=f3e87]:
+            - generic [ref=f3e90]:
+              - paragraph [ref=f3e91]: MiniPC
+              - paragraph [ref=f3e92]: http://100.117.111.80:7070
+            - generic [ref=f3e93]: Online
+            - button "Remove MiniPC" [ref=f3e95] [cursor=pointer]
+      - generic [ref=f3e99]:
+        - generic [ref=f3e100]:
+          - generic [ref=f3e101]:
+            - heading "Shared library" [level=2] [ref=f3e102]
+            - paragraph [ref=f3e103]: Optional Git repository that keeps chosen settings identical across environments, with history and offline catch-up.
+          - button "Reload local view" [ref=f3e104] [cursor=pointer]
+        - generic [ref=f3e110]:
+          - generic [ref=f3e111]:
+            - heading "Local discovery" [level=2] [ref=f3e112]
+            - paragraph [ref=f3e113]: minipc
+            - group [ref=f3e114]:
+              - generic "Manage additional native roots" [ref=f3e115] [cursor=pointer]
+              - option "Codex" [selected]
+              - option "OpenCode"
+              - option "Hermes"
+            - group [ref=f3e116]:
+              - generic "codex · default" [ref=f3e117] [cursor=pointer]
+            - group [ref=f3e118]:
+              - generic "opencode · default" [ref=f3e119] [cursor=pointer]
+          - generic [ref=f3e120]:
+            - heading "Desired state" [level=2] [ref=f3e121]
+            - paragraph [ref=f3e122]:
+              - text: "Last accepted Git revision:"
+              - code [ref=f3e123]: c577f6016540
+            - generic [ref=f3e124]:
+              - text: Environment
+              - combobox "Environment" [ref=f3e125] [cursor=pointer]:
+                - option "minipc" [selected]
+                - option "t3-dev-box"
+            - paragraph [ref=f3e126]: See local discovery for detected roots.
+            - list [ref=f3e127]:
+              - listitem [ref=f3e128]: Codex main · codex
+              - listitem [ref=f3e129]: OpenCode main · opencode
+            - group [ref=f3e130]:
+              - generic "Edit desired assignments" [ref=f3e131] [cursor=pointer]
+            - group [ref=f3e132]:
+              - generic "Review tracked documents" [ref=f3e133] [cursor=pointer]
+              - option "Codex main · config.toml · default" [selected]
+              - option "OpenCode main · opencode.json · default"
+            - group [ref=f3e134]:
+              - generic "Local sync and trust" [ref=f3e135] [cursor=pointer]
+              - option "Codex main" [selected]
+              - option "OpenCode main"
+              - option "default" [selected]
+            - group [ref=f3e136]:
+              - generic "Desired-state history" [ref=f3e137] [cursor=pointer]
+            - group [ref=f3e138]:
+              - generic "Manage library" [ref=f3e139] [cursor=pointer]
+              - option "Profile" [selected]
+              - option "Skill group"
+              - option "Library sync mode"
+              - option "New item" [selected]
+              - option "Codex main"
+              - option "OpenCode main"
+              - option "Codex" [selected]
+              - option "OpenCode"
+              - option "Hermes"
+              - option "Inherit mode" [selected]
+              - option "Untracked"
+              - option "Subscribe"
+              - option "Manual sync"
+              - option "Auto sync"
+              - option "Inherit mode" [selected]
+              - option "Untracked"
+              - option "Subscribe"
+              - option "Manual sync"
+              - option "Auto sync"
+              - option "Inherit mode" [selected]
+              - option "Untracked"
+              - option "Subscribe"
+              - option "Manual sync"
+              - option "Auto sync"

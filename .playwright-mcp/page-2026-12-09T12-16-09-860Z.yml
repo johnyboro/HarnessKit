@@ -1,0 +1,52 @@
+- generic [ref=f1e1]:
+  - generic [ref=f1e2]:
+    - button "Step 1" [ref=f1e3] [cursor=pointer]
+    - button "Step 2" [ref=f1e4] [cursor=pointer]
+    - button "Step 3" [ref=f1e5] [cursor=pointer]
+  - generic [ref=f1e824]:
+    - generic [ref=f1e825]:
+      - heading "Trust, built in" [level=1] [ref=f1e826]
+      - paragraph [ref=f1e827]: Every extension is audited with a trust score — pinpointed to the exact file and line.
+      - generic [ref=f1e828]:
+        - generic [ref=f1e831]:
+          - generic [ref=f1e832]: Security Audit
+          - generic [ref=f1e833]:
+            - generic [ref=f1e834]: Run Audit
+            - generic [ref=f1e835]: 4 extensions scanned · Last run 2 min ago
+          - generic [ref=f1e836]:
+            - generic [ref=f1e838]:
+              - generic [ref=f1e841]: my-skill
+              - generic [ref=f1e842]: 2 findings
+              - generic [ref=f1e843]: "78"
+            - generic [ref=f1e845]:
+              - generic [ref=f1e848]: my-mcp
+              - generic [ref=f1e849]: 1 finding
+              - generic [ref=f1e850]: "85"
+            - generic [ref=f1e851]:
+              - generic [ref=f1e854]: my-cli
+              - generic [ref=f1e855]: Clean
+            - generic [ref=f1e856]:
+              - generic [ref=f1e859]: my-plugin
+              - generic [ref=f1e860]: Clean
+        - generic [ref=f1e863]:
+          - generic [ref=f1e864]: Marketplace
+          - generic [ref=f1e865]:
+            - generic [ref=f1e866]: Install from Git
+            - generic [ref=f1e867]: Install from Local
+            - generic [ref=f1e868]: Search...
+          - generic [ref=f1e870]:
+            - generic [ref=f1e872]:
+              - generic [ref=f1e873]: my-skill
+              - generic [ref=f1e875]: 2.1K installs
+            - generic [ref=f1e877]:
+              - generic [ref=f1e878]: my-tool
+              - generic [ref=f1e880]: 1.8K installs
+            - generic [ref=f1e882]:
+              - generic [ref=f1e883]: my-helper
+              - generic [ref=f1e885]: 956 installs
+      - generic [ref=f1e886]:
+        - generic [ref=f1e887]: 18 static analysis rules
+        - generic [ref=f1e890]: Per-agent independent scanning
+        - generic [ref=f1e893]: Audit and source visibility before install
+        - generic [ref=f1e896]: And more...
+    - button "Get Started" [ref=f1e898] [cursor=pointer]

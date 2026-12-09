@@ -4,6 +4,7 @@ pub mod extensions;
 pub mod install;
 pub mod kits;
 pub mod marketplace;
+pub mod nodes;
 pub mod projects;
 pub mod repositories;
 pub mod server;

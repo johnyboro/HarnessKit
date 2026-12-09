@@ -1,0 +1,1 @@
+[    9259ms] [ERROR] Failed to scan and sync: {"kind":"Validation","message":"Select a single environment to make changes. Changes are not applied to all environments at once."} @ http://100.108.17.75:7070/assets/index-tyTVe-Wy.js:67
