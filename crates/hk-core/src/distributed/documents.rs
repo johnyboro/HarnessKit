@@ -223,6 +223,8 @@ pub enum DocumentStatus {
     Untracked,
     MissingRoot,
     MissingDocument,
+    /// The file exists but holds only machine-specific values.
+    NothingToShare,
     Current,
     ReadyToApply,
     NeedsTrust,
@@ -588,6 +590,11 @@ impl Library {
             report.base_sha256.as_deref(),
             incoming_comparison.as_deref(),
         );
+        if report.status == DocumentStatus::MissingDocument
+            && native_config.as_ref().is_some_and(NativeConfig::exists)
+        {
+            report.status = DocumentStatus::NothingToShare;
+        }
         let mut merged = None;
         if matches!(
             action,

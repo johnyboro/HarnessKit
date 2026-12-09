@@ -655,7 +655,12 @@ impl NativeConfig {
             .transpose()
             // A file holding only local values has nothing to compare or
             // publish yet, which lets a fresh node adopt the shared settings.
-            .map(|content| content.filter(|text| !text.trim().is_empty()))
+            .map(|content| content.filter(|text| !matches!(text.trim(), "" | "{}")))
+    }
+
+    /// Whether the native file exists at all (even if nothing in it is shareable).
+    pub(super) fn exists(&self) -> bool {
+        self.original.is_some()
     }
 
     pub(super) fn deploy(self, target: &str) -> Result<()> {

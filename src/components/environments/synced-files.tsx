@@ -81,6 +81,7 @@ const CHIP: Record<string, { text: string; tone: string }> = {
   merged: { text: "inSync", tone: "ok" },
   conflict: { text: "conflict", tone: "bad" },
   missing_document: { text: "missingFile", tone: "muted" },
+  nothing_to_share: { text: "nothingToShare", tone: "muted" },
   missing_root: { text: "missingRoot", tone: "muted" },
   withdrawn: { text: "withdrawn", tone: "muted" },
   untracked: { text: "notSynced", tone: "muted" },

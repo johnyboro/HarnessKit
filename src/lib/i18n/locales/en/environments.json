@@ -176,6 +176,7 @@
       "mergeReady": "Merge ready",
       "conflict": "Conflict",
       "missingFile": "File missing",
+      "nothingToShare": "Only local settings",
       "missingRoot": "Folder missing",
       "withdrawn": "Removed",
       "notSynced": "Not synced",
