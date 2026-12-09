@@ -24,6 +24,7 @@ pub struct EnvironmentOverview {
     pub roots: Vec<DiscoveredRoot>,
     pub library: Option<LibrarySnapshot>,
     pub bindings: BTreeMap<Uuid, super::Binding>,
+    pub registered_roots: Vec<super::RegisteredRoot>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +41,8 @@ pub struct EnvironmentAssignments {
 pub enum LibrarySetup {
     Initialize { name: String },
     Connect { remote: String, branch: String },
+    RegisterRoot { root: super::RegisteredRoot },
+    UnregisterRoot { harness: Harness, name: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -243,6 +246,12 @@ impl Library {
             LibrarySetup::Connect { remote, branch } => {
                 self.connect(&remote, &branch)?;
             }
+            LibrarySetup::RegisterRoot { root } => {
+                self.register_root(home, root)?;
+            }
+            LibrarySetup::UnregisterRoot { harness, name } => {
+                self.unregister_root(home, harness, &name)?;
+            }
         }
         self.overview(home)
     }
@@ -392,6 +401,7 @@ impl Library {
             roots: discover_at(home)?,
             library,
             bindings: self.bindings()?,
+            registered_roots: super::roots::registered(home)?,
         })
     }
 

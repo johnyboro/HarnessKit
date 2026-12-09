@@ -104,10 +104,6 @@ struct NativeConfig {
 }
 
 fn codex_root(selector: &str) -> Result<Option<PathBuf>> {
-    ensure!(
-        matches!(selector, "default" | "codex_home"),
-        "Unknown Codex root selector"
-    );
     let roots = discover()?;
     Ok(roots
         .into_iter()

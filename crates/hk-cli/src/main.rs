@@ -140,6 +140,17 @@ enum EnvironmentCommand {
     Status,
     /// List profile roots and candidate assets as JSON
     Discover,
+    /// Register an additional existing native configuration root
+    AddRoot {
+        harness: hk_core::distributed::Harness,
+        name: String,
+        path: PathBuf,
+    },
+    /// Remove a root registration without deleting any files
+    RemoveRoot {
+        harness: hk_core::distributed::Harness,
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -336,6 +347,26 @@ fn main() -> Result<()> {
                 serde_json::to_string_pretty(&EnvironmentIdentity::load(&hk_data_dir())?)?
             }
             EnvironmentCommand::Discover => serde_json::to_string_pretty(&discover()?)?,
+            EnvironmentCommand::AddRoot {
+                harness,
+                name,
+                path,
+            } => serde_json::to_string_pretty(
+                &hk_core::distributed::Library::new(hk_data_dir()).register_root(
+                    &hk_core::home_dir(),
+                    hk_core::distributed::RegisteredRoot {
+                        harness,
+                        name,
+                        path,
+                    },
+                )?,
+            )?,
+            EnvironmentCommand::RemoveRoot { harness, name } => serde_json::json!({
+                "removed": hk_core::distributed::Library::new(hk_data_dir()).unregister_root(
+                    &hk_core::home_dir(), harness, &name,
+                )?
+            })
+            .to_string(),
         };
         println!("{output}");
         return Ok(());

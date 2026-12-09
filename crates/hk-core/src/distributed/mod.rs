@@ -11,6 +11,7 @@ mod opencode_mcp;
 mod peer;
 mod preferences;
 mod remote_mcp;
+mod roots;
 mod skill_deployment;
 mod skill_groups;
 
@@ -23,6 +24,7 @@ pub use library::{
 };
 pub use peer::{PeerQuery, PeerStatus, STATUS_PATH as PEER_STATUS_PATH, query_peer};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
+pub use roots::RegisteredRoot;
 pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference, SkillReviewRequest};
 
 use anyhow::{Context, Result, ensure};
@@ -37,6 +39,19 @@ pub enum Harness {
     Codex,
     Opencode,
     Hermes,
+}
+
+impl std::str::FromStr for Harness {
+    type Err = anyhow::Error;
+
+    fn from_str(name: &str) -> Result<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "codex" => Ok(Self::Codex),
+            "opencode" => Ok(Self::Opencode),
+            "hermes" => Ok(Self::Hermes),
+            _ => anyhow::bail!("Expected codex, opencode, or hermes"),
+        }
+    }
 }
 
 /// A local address. A library profile is bound to an address per environment.

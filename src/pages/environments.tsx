@@ -13,6 +13,10 @@ import {
   LocalSync,
 } from "@/components/environments/local-sync";
 import { PeerStatusPanel } from "@/components/environments/peer-status";
+import {
+  type RegisteredRoot,
+  RootRegistry,
+} from "@/components/environments/root-registry";
 import { transport } from "@/lib/transport";
 
 type EnvironmentOverview = {
@@ -20,6 +24,7 @@ type EnvironmentOverview = {
   roots: LocalRoot[];
   library: LibrarySnapshot | null;
   bindings?: Record<string, LocalBinding>;
+  registered_roots?: RegisteredRoot[];
 };
 
 const card = "space-y-3 rounded-xl border border-border bg-card p-5";
@@ -287,6 +292,16 @@ export default function EnvironmentsPage() {
             {!overview.local && (
               <SetupForm kind="initialize" saved={setOverview} />
             )}
+            <RootRegistry
+              roots={overview.registered_roots ?? []}
+              change={async (setup) => {
+                setOverview(
+                  await transport<EnvironmentOverview>("setup_library", {
+                    setup,
+                  }),
+                );
+              }}
+            />
             {overview.roots.length === 0 && <p>{t("noRoots")}</p>}
             {overview.roots.map(({ selector, path, assets }) => (
               <details

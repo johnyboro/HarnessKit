@@ -32,13 +32,21 @@ pub(super) fn discover_at(home: &Path) -> Result<Vec<DiscoveredRoot>> {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
     };
-    discover_roots(
+    let mut roots = discover_roots(
         home,
         absolute_override("CODEX_HOME"),
         absolute_override("XDG_CONFIG_HOME"),
         absolute_override("OPENCODE_CONFIG_DIR"),
         absolute_override("HERMES_HOME"),
-    )
+    )?;
+    for root in super::roots::registered(home)? {
+        if root.harness == Harness::Hermes {
+            add_hermes(&mut roots, home, &root.name, root.path)?;
+        } else {
+            add_root(&mut roots, root.harness, &root.name, None, root.path)?;
+        }
+    }
+    Ok(roots)
 }
 
 fn discover_roots(

@@ -40,6 +40,8 @@ hk environment discover
 
 `init` creates an identity in `~/.harnesskit/environment.json`; `discover` is read-only and lists the local Codex, OpenCode, and Hermes roots and candidate assets. It also checks absolute `CODEX_HOME`, `XDG_CONFIG_HOME`, `OPENCODE_CONFIG_DIR`, and `HERMES_HOME` overrides. For Hermes it lists live named profiles alongside the default root. This inventory does not imply that a file is safe to publish, that a harness executable is available, or that a profile is assigned.
 
+Register other existing roots supported by your native launcher using **Manage additional native roots** or `hk environment add-root codex work /absolute/path`. Bind a profile with `hk library bind <profile-uuid> --root work`. Named profiles inside registered Hermes homes are also discovered. Bindings pin discovered paths; removing and re-registering a name at a different path requires rebinding before reconciliation. Removing a local registration leaves every native file intact.
+
 ## Git library metadata
 
 The first library increment reads desired state. Create a Git branch with a root `harnesskit.json`, commit it using ordinary Git, then connect with `hk library connect <remote> --branch <branch>` (branch defaults to `main`). Example:

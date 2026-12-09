@@ -922,6 +922,56 @@ fn document_sync_modes_control_publication_and_safe_downloads() {
         "# Divergent edit\n"
     );
     assert_eq!(fs::read_to_string(&hooks).unwrap(), second_hook);
+    let additional = home.join("codex-work");
+    let replacement = home.join("codex-replacement");
+    for path in [&additional, &replacement] {
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("config.toml"), "# Native Codex config\n").unwrap();
+    }
+    let register = |path: &Path| {
+        environment(
+            &home,
+            &["add-root", "codex", "work", path.to_str().unwrap()],
+        );
+    };
+    register(&additional);
+    assert!(
+        environment(&home, &["discover"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|root| root["selector"]["root"] == "work")
+    );
+    library(
+        &home,
+        &[
+            "bind",
+            profile,
+            "--root",
+            "work",
+            "--trust-document",
+            "hooks.json",
+        ],
+    );
+    assert_eq!(
+        selected(&library(&home, &["sync"]), "hooks.json"),
+        "applied"
+    );
+    assert_eq!(
+        fs::read_to_string(additional.join("hooks.json")).unwrap(),
+        second_hook
+    );
+    assert_eq!(
+        environment(&home, &["remove-root", "codex", "work"])["removed"],
+        true
+    );
+    register(&replacement);
+    assert_eq!(
+        library(&home, &["sync"])["profiles"][0]["pending_binding"],
+        true
+    );
+    assert!(!replacement.join("hooks.json").exists());
+    assert!(additional.join("hooks.json").exists());
 }
 
 #[test]

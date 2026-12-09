@@ -22,6 +22,8 @@ pub struct Binding {
     pub library: Uuid,
     pub profile: Uuid,
     pub selector: RootSelector,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_path: Option<PathBuf>,
     #[serde(default, rename = "allow_publish", skip_serializing)]
     _previous_allow_publish: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -100,13 +102,11 @@ impl Library {
         );
         let definition = &snapshot.manifest.profiles[&profile];
         let harness = definition.harness;
-        let override_root = match harness {
-            Harness::Codex => "codex_home",
-            Harness::Opencode => "opencode_config_dir",
-            Harness::Hermes => "hermes_home",
-        };
         ensure!(
-            root == "default" || root == override_root,
+            super::roots::builtin_root(harness, &root)
+                || super::roots::registered(&crate::home_dir())?
+                    .iter()
+                    .any(|entry| entry.harness == harness && entry.name == root),
             "Unknown root selector for this harness"
         );
         ensure!(
@@ -136,14 +136,28 @@ impl Library {
                 None
             }
         };
+        let selector = RootSelector {
+            harness,
+            root,
+            native_profile,
+        };
+        let root_path = discover()?
+            .into_iter()
+            .find(|candidate| candidate.selector == selector)
+            .map(|candidate| dunce::canonicalize(candidate.path))
+            .transpose()?;
+        ensure!(
+            root_path.is_some()
+                || (trusted_documents.is_empty()
+                    && publish_documents.is_empty()
+                    && trusted_skills.is_empty()),
+            "Discover the native root before granting standing trust"
+        );
         let binding = Binding {
             library: snapshot.manifest.id,
             profile,
-            selector: RootSelector {
-                harness,
-                root,
-                native_profile,
-            },
+            selector,
+            root_path,
             _previous_allow_publish: false,
             trusted_documents,
             publish_documents,
@@ -183,6 +197,7 @@ impl Library {
             .assigned_to(&identity)
             .context("Local environment is not registered in the library")?;
         let bindings = self.bindings()?;
+        let discovered = discover()?;
         let mut profiles = Vec::new();
         for id in environment
             .profiles
@@ -194,6 +209,16 @@ impl Library {
             let binding = bindings.get(&id).filter(|binding| {
                 binding.library == snapshot.manifest.id
                     && binding.selector.harness == definition.harness
+                    && binding.root_path.as_ref().is_none_or(|expected| {
+                        discovered
+                            .iter()
+                            .find(|root| root.selector == binding.selector)
+                            .is_none_or(|root| {
+                                dunce::canonicalize(&root.path)
+                                    .as_ref()
+                                    .is_ok_and(|path| path == expected)
+                            })
+                    })
             });
             let mut profile = ProfileReconciliation {
                 profile: id,
@@ -271,10 +296,12 @@ impl Library {
                         matches!(
                             name,
                             "config.toml"
+                                | "config.yaml"
                                 | "opencode.json"
                                 | "opencode.jsonc"
                                 | "hooks.json"
                                 | "bindings.json"
+                                | "native-roots.json"
                         ) || name.ends_with(".md")
                             || name.ends_with(".toml")
                     })

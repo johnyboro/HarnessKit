@@ -94,5 +94,10 @@
   "noDesiredSkills": "No skills are assigned to this profile.",
   "activeSkill": "This package includes active content and requires approval of this version.",
   "previewUnavailable": "Preview unavailable. Inspect this file at the displayed Git revision.",
-  "approveSkill": "Approve and install reviewed package"
+  "approveSkill": "Approve and install reviewed package",
+  "additionalRoots": "Manage additional native roots",
+  "registerRoot": "Register native root",
+  "rootName": "Local root name",
+  "rootPath": "Absolute native configuration path",
+  "forgetRoot": "Forget registration (keep files)"
 }
