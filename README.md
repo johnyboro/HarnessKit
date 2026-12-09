@@ -217,6 +217,12 @@ This makes HarnessKit usable on **Linux servers**, **HPC clusters**, or any **he
 
 ## Getting Started
 
+For Git-backed configuration sync across independent Codex, OpenCode, and
+Hermes installations, see the [distributed setup and recovery guide](DISTRIBUTED_PLAN.md).
+The CLI can initialize an environment and run reconciliation on headless Linux;
+the Environments page provides the same local setup and review controls in the
+web and desktop apps.
+
 **Requirements:** At least one supported AI coding agent installed.
 
 <a href="https://github.com/RealZST/HarnessKit/releases/latest"><img src="https://img.shields.io/badge/Download-Latest_Release-brightgreen?style=for-the-badge&logo=github" alt="Download Latest Release" /></a>
