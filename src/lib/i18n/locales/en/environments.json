@@ -35,7 +35,7 @@
     "connect": "Connect",
     "syncNow": "Sync now",
     "syncing": "Syncing…",
-    "offline": "The repository could not be reached. Showing the last known state; changes will sync when it is back.",
+    "syncFailed": "Could not sync with the remote copy: {{reason}}",
     "empty": "Nothing is synced yet. Choose a file below to start.",
     "trackTitle": "Files you can sync",
     "trackHelp": "Credentials and machine-specific paths stay on this machine. Only the rest of each file is shared.",

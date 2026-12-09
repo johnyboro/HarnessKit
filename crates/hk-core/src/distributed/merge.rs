@@ -61,11 +61,17 @@ pub(super) fn files_hash<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])
     text(&hasher.finalize())
 }
 
-fn safe_path(path: &str) -> bool {
-    (path == MANIFEST
+/// The paths HarnessKit reads and writes. A repository may hold anything else
+/// (a README, CI settings); that is carried along untouched and never read.
+fn owned(path: &str) -> bool {
+    path == MANIFEST
         || path == STATE
         || path.starts_with("skills/")
-        || path.starts_with("profiles/"))
+        || path.starts_with("profiles/")
+}
+
+fn safe_path(path: &str) -> bool {
+    owned(path)
         && !path.contains('\\')
         && path
             .split('/')
@@ -85,7 +91,10 @@ pub(super) fn tree(dir: &Path, revision: &str, prefix: Option<&str>) -> Result<T
         let mut meta = meta.split(' ');
         let (mode, kind, blob) = (meta.next(), meta.next(), meta.next());
         ensure!(
-            matches!(mode, Some("100644" | "100755")) && kind == Some("blob") && safe_path(path),
+            !owned(path)
+                || (matches!(mode, Some("100644" | "100755"))
+                    && kind == Some("blob")
+                    && safe_path(path)),
             "The library contains an unsupported entry: {path}"
         );
         entries.insert(
@@ -300,6 +309,24 @@ pub(super) fn integrate(dir: &Path, theirs: &str) -> Result<()> {
     if is_ancestor(dir, &theirs, &ours) {
         return Ok(());
     }
+    let their_files = tree(dir, &theirs, None)?;
+    if !their_files.keys().any(|path| owned(path)) {
+        // A repository that holds no library yet, such as a new one with only
+        // a README: keep its files and add the library on top.
+        git::run(Some(dir), &["read-tree", &ours])?;
+        let present = tree(dir, &ours, None)?;
+        for (path, (mode, id)) in their_files
+            .iter()
+            .filter(|(p, _)| !present.contains_key(*p))
+        {
+            let entry = format!("{mode},{id},{path}");
+            git::run(Some(dir), &["update-index", "--add", "--cacheinfo", &entry])?;
+        }
+        let joined = git::run(Some(dir), &["write-tree"])?;
+        let commit = commit_tree(dir, &joined, &[&ours, &theirs], "Join a repository")?;
+        git::run(Some(dir), &["update-ref", "HEAD", &commit, &ours])?;
+        return Ok(());
+    }
     // Validate everything about the incoming revision before accepting it.
     let incoming = read_snapshot(dir, &theirs)?;
     let their_tree = tree(dir, &theirs, None)?;
@@ -381,7 +408,7 @@ pub(super) fn integrate(dir: &Path, theirs: &str) -> Result<()> {
             b
         } else {
             let (winner, loser) = if ours_win { (a, b) } else { (b, a) };
-            if let Some(loser) = loser {
+            if let Some(loser) = loser.filter(|_| owned(unit) || unit.starts_with("skills/")) {
                 discarded
                     .entry(unit.clone())
                     .or_default()
@@ -486,4 +513,79 @@ pub(super) fn import(dir: &Path, bundle: &[u8]) -> Result<()> {
         ],
     )?;
     integrate(dir, INCOMING)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add(dir: &Path, path: &str, content: &str) {
+        let head = git::run(Some(dir), &["rev-parse", "HEAD"]).unwrap();
+        let id = write_blob(dir, content.as_bytes()).unwrap();
+        git::run(Some(dir), &["read-tree", &head]).unwrap();
+        let entry = format!("100644,{id},{path}");
+        git::run(Some(dir), &["update-index", "--add", "--cacheinfo", &entry]).unwrap();
+        let tree = git::run(Some(dir), &["write-tree"]).unwrap();
+        let commit = commit_tree(dir, &tree, &[&head], "add").unwrap();
+        git::run(Some(dir), &["update-ref", "HEAD", &commit]).unwrap();
+    }
+
+    #[test]
+    fn a_repository_with_only_a_readme_can_become_the_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest: LibraryManifest =
+            serde_json::from_str(r#"{"version":1,"id":"fd4471cc-9945-45da-8a8e-550cc8ba79d8"}"#)
+                .unwrap();
+        let (library, repo) = (tmp.path().join("library"), tmp.path().join("repo"));
+        init(&library, &manifest).unwrap();
+        init(&repo, &manifest).unwrap();
+        // A repository that never held a library has a README and no manifest.
+        git::run(Some(&repo), &["read-tree", "--empty"]).unwrap();
+        let id = write_blob(&repo, b"hello").unwrap();
+        let entry = format!("100644,{id},README.md");
+        git::run(
+            Some(&repo),
+            &["update-index", "--add", "--cacheinfo", &entry],
+        )
+        .unwrap();
+        let readme = git::run(Some(&repo), &["write-tree"]).unwrap();
+        let commit = commit_tree(&repo, &readme, &[], "Initial commit").unwrap();
+        git::run(Some(&repo), &["update-ref", "HEAD", &commit]).unwrap();
+
+        import(&library, &export(&repo).unwrap()).unwrap();
+
+        let paths = tree(&library, "HEAD", None).unwrap();
+        assert!(paths.contains_key("README.md") && paths.contains_key(MANIFEST));
+    }
+
+    #[test]
+    fn files_the_library_does_not_own_travel_with_it_unread() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest: LibraryManifest =
+            serde_json::from_str(r#"{"version":1,"id":"fd4471cc-9945-45da-8a8e-550cc8ba79d8"}"#)
+                .unwrap();
+        let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+        init(&one, &manifest).unwrap();
+        import_into_new(&one, &two);
+        add(&one, "README.md", "hello");
+        add(&one, ".github/workflows/ci.yml", "on: push");
+        add(&two, "profiles/p/AGENTS.md", "rules");
+
+        import(&two, &export(&one).unwrap()).unwrap();
+
+        let paths = tree(&two, "HEAD", None).unwrap();
+        for path in [
+            "README.md",
+            ".github/workflows/ci.yml",
+            "profiles/p/AGENTS.md",
+        ] {
+            assert!(paths.contains_key(path), "{path} was lost");
+        }
+    }
+
+    fn import_into_new(from: &Path, to: &Path) {
+        let target = to.to_str().unwrap();
+        let source = from.to_str().unwrap();
+        git::run(None, &["clone", "-q", "--no-checkout", source, target]).unwrap();
+    }
 }

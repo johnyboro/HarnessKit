@@ -587,7 +587,7 @@ export function SyncedFiles() {
       </header>
       {sync?.fetch_error && (
         <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
-          {t("synced.offline")}
+          {t("synced.syncFailed", { reason: sync.fetch_error })}
         </p>
       )}
       {error && (
