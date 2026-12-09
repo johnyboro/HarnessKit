@@ -101,6 +101,9 @@ async function allEnvironments<T>(
     const first = settled[0];
     return (first?.status === "fulfilled" ? first.value : undefined) as T;
   }
+  // The library is shared, so with everything selected this machine records the
+  // choice and delivers it to the others.
+  if (command === "library_items") return httpInvoke<T>(command, args);
   if (FAN_OUT_COMMANDS.has(command)) {
     // A setting given a value applies to every environment.
     const nodes = await httpInvoke<{ id: string }[]>("list_nodes", {});

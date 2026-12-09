@@ -438,7 +438,7 @@ impl Library {
     ) -> Result<DocumentReport> {
         let _lock = self.lock()?;
         let snapshot = match action {
-            DocumentAction::Publish(_) => self.refresh_locked()?,
+            DocumentAction::Publish(_) => self.current_locked()?,
             _ => self.status()?,
         };
         let identity = EnvironmentIdentity::load(self.data_dir())?
@@ -466,11 +466,17 @@ impl Library {
         let policy = local_mode.unwrap_or(shared_policy);
         // Only a mode chosen on this machine skips confirmation: a change in the
         // shared library can never grant itself that.
-        let hands_off = local_mode == Some(SyncPolicy::Automatic);
+        // Auto and Receive take updates unasked; only Auto also publishes.
+        let hands_off = matches!(
+            local_mode,
+            Some(SyncPolicy::Automatic | SyncPolicy::Subscribe)
+        );
         let action = match action {
-            DocumentAction::Reconcile { .. } if hands_off => DocumentAction::Reconcile {
+            DocumentAction::Reconcile {
+                trusted_publish, ..
+            } if hands_off => DocumentAction::Reconcile {
                 trusted_download: true,
-                trusted_publish: true,
+                trusted_publish: trusted_publish || local_mode == Some(SyncPolicy::Automatic),
             },
             other => other,
         };
@@ -610,6 +616,16 @@ impl Library {
             && native_config.as_ref().is_some_and(NativeConfig::exists)
         {
             report.status = DocumentStatus::NothingToShare;
+        }
+        // A version that lost a merge between machines needs a person's choice.
+        if report.status == DocumentStatus::ReadyToApply
+            && let Some(here) = report.local_sha256.as_ref()
+            && super::merge::shared_state(&self.checkout(), &report.revision)?
+                .discarded
+                .get(&repository_path)
+                .is_some_and(|hashes| hashes.contains(here))
+        {
+            report.status = DocumentStatus::Conflict;
         }
         let mut merged = None;
         if matches!(

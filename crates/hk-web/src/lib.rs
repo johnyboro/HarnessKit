@@ -73,14 +73,18 @@ pub async fn serve(options: ServeOptions) -> anyhow::Result<()> {
         home,
     };
 
-    // Keeps Auto sync automatic: without this, files only move when someone
-    // opens the Environments page. Until a library is set up each pass is a no-op.
-    let library = hk_core::distributed::Library::new(data_dir.clone());
+    // Keeps this machine and its peers in step without anyone opening the UI.
+    let syncing = state.clone();
     std::thread::spawn(move || {
-        let outcome = library.watch(std::time::Duration::from_secs(30), |_| {});
-        if let Err(error) = outcome {
-            eprintln!("Background library sync stopped: {error:#}");
-        }
+        let host = hk_core::distributed::Host {
+            store: &syncing.store,
+            adapters: &syncing.adapters,
+        };
+        hk_core::distributed::Library::new(syncing.home.join(".harnesskit")).run_sync(
+            &host,
+            &syncing.node_name,
+            std::time::Duration::from_secs(20),
+        );
     });
 
     let app = router::build_router(state);

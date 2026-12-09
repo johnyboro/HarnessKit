@@ -7,7 +7,9 @@ mod documents;
 mod hermes_mcp;
 mod hermes_yaml;
 mod inventory;
+mod items;
 mod library;
+mod merge;
 mod native_file;
 mod nodes;
 mod opencode_mcp;
@@ -22,6 +24,7 @@ mod skill_groups;
 pub use bindings::{Binding, BindingRequest, Reconciliation};
 pub use documents::{DocumentAction, DocumentReport, DocumentRequest, DocumentReview};
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
+pub use items::{Exchange, Host, ItemRequest, ItemsReport, ItemsResponse};
 pub use library::{
     EnvironmentAssignments, EnvironmentOverview, Library, LibraryDiff, LibraryEdit,
     LibraryEditKind, LibraryHistoryEntry, LibrarySetup, LibrarySnapshot,

@@ -7,6 +7,7 @@ edition.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+gethostname = "1"
 hk-core = { path = "../hk-core" }
 tauri = { version = "2", features = ["macos-private-api"] }
 serde.workspace = true

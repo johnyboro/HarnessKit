@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
 import { parseError } from "@/lib/error-types";
 import i18n from "@/lib/i18n";
 import {
@@ -7,6 +8,7 @@ import {
   pendingCopyId,
 } from "@/lib/install-plan";
 import { api } from "@/lib/invoke";
+import { transport } from "@/lib/transport";
 import {
   type ConfigScope,
   type Extension,
@@ -160,6 +162,30 @@ interface ExtensionState {
 // ---------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------
+
+/** A toggle made while viewing all environments is a lasting choice for every
+ *  machine, including ones that are offline right now, so it goes into the
+ *  library as well as to the rows that were just flipped. */
+async function rememberEverywhere(toggled: Extension[], enabled: boolean) {
+  if (getEnvironmentTarget() !== ALL_TARGET) return;
+  const keys = new Set(
+    toggled
+      .filter(
+        (e) =>
+          (e.kind === "skill" || e.kind === "mcp") && e.scope.type === "global",
+      )
+      .flatMap((e) => e.agents.map((a) => `${e.kind}/${a}/${e.name}`)),
+  );
+  for (const key of keys) {
+    try {
+      await transport("library_items", {
+        request: { kind: "set_enabled", key, enabled },
+      });
+    } catch (failure) {
+      toast.error(parseError(failure).message);
+    }
+  }
+}
 
 export const useExtensionStore = create<ExtensionState>((set, get) => ({
   extensions: [],
@@ -419,6 +445,11 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
       }
     });
 
+    await rememberEverywhere(
+      allToToggle.filter((e) => !failedIds.has(e.id)),
+      enabled,
+    );
+
     if (failedIds.size > 0) {
       set((s) => ({
         extensions: s.extensions.map((e) =>
@@ -446,6 +477,13 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
         failedIds.add(ids[index]);
       }
     });
+    await rememberEverywhere(
+      ids.flatMap((id) => {
+        const ext = extById.get(id);
+        return ext && !failedIds.has(id) ? [ext] : [];
+      }),
+      enabled,
+    );
     set({ selectedIds: new Set() });
     get().fetch();
   },

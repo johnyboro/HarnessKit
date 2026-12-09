@@ -261,3 +261,91 @@ pub async fn library_assignment_diff(
     })
     .await
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemsBody {
+    request: hk_core::distributed::ItemRequest,
+}
+
+fn require_token(state: &WebState) -> Result<(), ApiError> {
+    if state.token.is_none() {
+        return Err(ApiError::forbidden(
+            "Syncing requires web token authentication",
+        ));
+    }
+    Ok(())
+}
+
+fn failed(error: impl std::fmt::Display) -> HkError {
+    HkError::Validation(format!("{error:#}"))
+}
+
+pub async fn library_items(
+    State(state): State<WebState>,
+    Json(ItemsBody { request }): Json<ItemsBody>,
+) -> Result<Json<hk_core::distributed::ItemsResponse>, ApiError> {
+    require_token(&state)?;
+    blocking(move || {
+        let host = hk_core::distributed::Host {
+            store: &state.store,
+            adapters: &state.adapters,
+        };
+        Library::new(state.home.join(".harnesskit"))
+            .items_with_peers(&host, &state.node_name, request)
+            .map_err(failed)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportBody {
+    #[serde(default)]
+    have: Option<String>,
+}
+
+pub async fn library_export(
+    State(state): State<WebState>,
+    Json(body): Json<ExportBody>,
+) -> Result<Json<hk_core::distributed::Exchange>, ApiError> {
+    require_token(&state)?;
+    blocking(move || {
+        Library::new(state.home.join(".harnesskit"))
+            .export_exchange(&state.node_name, body.have.as_deref())
+            .map_err(failed)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportBody {
+    bundle: String,
+}
+
+pub async fn library_import(
+    State(state): State<WebState>,
+    Json(body): Json<ImportBody>,
+) -> Result<Json<hk_core::distributed::Exchange>, ApiError> {
+    require_token(&state)?;
+    blocking(move || {
+        let reply = Library::new(state.home.join(".harnesskit"))
+            .import_exchange(&state.node_name, &body.bundle)
+            .map_err(failed)?;
+        // Apply what just arrived now rather than at the next background pass.
+        std::thread::spawn(move || {
+            let host = hk_core::distributed::Host {
+                store: &state.store,
+                adapters: &state.adapters,
+            };
+            if let Err(error) =
+                Library::new(state.home.join(".harnesskit")).sync_pass(&host, &state.node_name)
+            {
+                eprintln!("Library sync: {error:#}");
+            }
+        });
+        Ok(reply)
+    })
+    .await
+}

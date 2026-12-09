@@ -28,10 +28,14 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .manage(AppState {
-            store: Arc::new(Mutex::new(store)),
-            adapters: Arc::new(adapter::all_adapters()),
-            pending_clones: Default::default(),
+        .manage({
+            let state = AppState {
+                store: Arc::new(Mutex::new(store)),
+                adapters: Arc::new(adapter::all_adapters()),
+                pending_clones: Default::default(),
+            };
+            commands::run_sync(state.store.clone(), state.adapters.clone());
+            state
         })
         .invoke_handler(tauri::generate_handler![
             commands::environment_overview,
@@ -42,6 +46,7 @@ fn main() {
             commands::edit_library,
             commands::bind_library_profile,
             commands::sync_library,
+            commands::library_items,
             commands::review_library_document,
             commands::library_assignment_history,
             commands::library_assignment_diff,

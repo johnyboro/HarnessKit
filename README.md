@@ -217,11 +217,10 @@ This makes HarnessKit usable on **Linux servers**, **HPC clusters**, or any **he
 
 ## Getting Started
 
-For Git-backed configuration sync across independent Codex, OpenCode, and
-Hermes installations, see the [distributed setup and recovery guide](DISTRIBUTED_PLAN.md).
-The CLI can initialize an environment and run reconciliation on headless Linux;
-the Environments page provides the same local setup and review controls in the
-web and desktop apps.
+To keep skills, MCP on/off state, config files and agents in step across
+machines, add the other machine under **Environments**. Each machine keeps its
+own Git library and they exchange changes directly; a private remote repository
+is an optional backup. See the [design and recovery notes](DISTRIBUTED_PLAN.md).
 
 **Requirements:** At least one supported AI coding agent installed.
 

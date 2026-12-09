@@ -23,8 +23,17 @@ pub async fn toggle_extension(
 ) -> Result<manager::ToggleOutcome, HkError> {
     let store = state.store.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let store = store.lock();
-        manager::toggle_extension(&store, &id, enabled)
+        let (outcome, row) = {
+            let store = store.lock();
+            let outcome = manager::toggle_extension(&store, &id, enabled)?;
+            (outcome, store.get_extension(&id)?)
+        };
+        if let Some(row) = row {
+            hk_core::distributed::Library::new(hk_core::home_dir().join(".harnesskit"))
+                .note_local_toggle(&row, enabled)
+                .map_err(|error| HkError::Internal(format!("{error:#}")))?;
+        }
+        Ok(outcome)
     })
     .await
     .map_err(|e| HkError::Internal(e.to_string()))?

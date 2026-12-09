@@ -107,6 +107,16 @@ pub fn build_router(state: WebState) -> Router {
             post(handlers::server::bind_library_profile),
         )
         .route("/api/sync_library", post(handlers::server::sync_library))
+        .route("/api/library_items", post(handlers::server::library_items))
+        .route(
+            "/api/library_export",
+            post(handlers::server::library_export),
+        )
+        .route(
+            "/api/library_import",
+            post(handlers::server::library_import)
+                .layer(axum::extract::DefaultBodyLimit::max(65 * 1024 * 1024)),
+        )
         .route(
             "/api/review_library_document",
             post(handlers::server::review_library_document),

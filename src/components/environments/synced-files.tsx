@@ -1,10 +1,14 @@
-import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { transport } from "@/lib/transport";
-import { useServerInfo } from "@/lib/use-server-info";
-import type { LibrarySnapshot, LocalRoot, Profile } from "./library-editor";
-import type { LocalBinding } from "./local-sync";
+import {
+  type LibrarySnapshot,
+  type LocalBinding,
+  type LocalRoot,
+  MODES,
+  type Mode,
+  type Profile,
+} from "./types";
 
 type Identity = { id: string; name: string } | null;
 export type Overview = {
@@ -33,15 +37,10 @@ type Reconciliation = {
   }[];
 };
 
-type Mode = "untracked" | "subscribe" | "manual" | "automatic";
-const MODES: Mode[] = ["untracked", "subscribe", "manual", "automatic"];
-
 const button =
   "rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50";
 const primary =
   "rounded-lg bg-primary px-2.5 py-1 text-xs text-primary-foreground disabled:opacity-50";
-const field =
-  "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary";
 
 function message(failure: unknown): string {
   const text = String(failure);
@@ -103,82 +102,6 @@ function Chip({ status }: { status: string }) {
     >
       {t(`synced.status.${chip.text}` as "synced.status.inSync")}
     </span>
-  );
-}
-
-function ConnectLibrary({ onConnected }: { onConnected: () => void }) {
-  const { t } = useTranslation("environments");
-  const server = useServerInfo();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  return (
-    <form
-      className="max-w-xl space-y-3 rounded-xl border border-border bg-card p-5"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        setBusy(true);
-        setError(undefined);
-        try {
-          const current = await transport<Overview>("environment_overview");
-          if (!current.local) {
-            await transport("setup_library", {
-              setup: {
-                kind: "initialize",
-                name: String(form.get("name")).trim(),
-              },
-            });
-          }
-          await transport("setup_library", {
-            setup: {
-              kind: "connect",
-              remote: String(form.get("remote")).trim(),
-              branch: String(form.get("branch")).trim() || "main",
-            },
-          });
-          onConnected();
-        } catch (failure) {
-          setError(message(failure));
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <p className="text-sm text-muted-foreground">{t("synced.connectHelp")}</p>
-      <label className="block space-y-1 text-sm">
-        <span>{t("synced.remote")}</span>
-        <input
-          className={field}
-          name="remote"
-          required
-          placeholder="https://github.com/you/harnesskit-library.git"
-        />
-      </label>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="block space-y-1 text-sm">
-          <span>{t("synced.branch")}</span>
-          <input className={field} name="branch" defaultValue="main" />
-        </label>
-        <label className="block space-y-1 text-sm">
-          <span>{t("synced.thisEnvironmentName")}</span>
-          <input
-            className={field}
-            name="name"
-            required
-            defaultValue={server?.nodeName ?? ""}
-            key={server?.nodeName}
-          />
-        </label>
-      </div>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      <button type="submit" disabled={busy} className={primary}>
-        {busy ? t("synced.connecting") : t("synced.connect")}
-      </button>
-    </form>
   );
 }
 
@@ -480,7 +403,7 @@ export function SyncedFiles() {
   const [overview, setOverview] = useState<Overview>();
   const [sync, setSync] = useState<Reconciliation>();
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
+  const [, setSyncing] = useState(false);
   const [error, setError] = useState<string>();
   const [tracking, setTracking] = useState<string>();
 
@@ -649,47 +572,18 @@ export function SyncedFiles() {
     );
   }
   if (!library || !local) {
-    return (
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold">{t("synced.title")}</h2>
-        <ConnectLibrary onConnected={() => void load(true)} />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </section>
-    );
+    return error ? (
+      <p role="alert" className="text-sm text-destructive">
+        {error}
+      </p>
+    ) : null;
   }
 
   return (
     <section className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold">{t("synced.title")}</h2>
-          <p className="text-sm text-muted-foreground">
-            {t("synced.connectedAs", {
-              name: local.name,
-              revision: library.revision.slice(0, 7),
-            })}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {t("synced.perMachine")}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50"
-          disabled={syncing}
-          onClick={() => void load(true)}
-        >
-          <RefreshCw
-            size={14}
-            aria-hidden="true"
-            className={syncing ? "animate-spin" : undefined}
-          />
-          {syncing ? t("synced.syncing") : t("synced.syncNow")}
-        </button>
+      <header>
+        <h2 className="text-lg font-semibold">{t("synced.title")}</h2>
+        <p className="text-sm text-muted-foreground">{t("synced.trackHelp")}</p>
       </header>
       {sync?.fetch_error && (
         <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
@@ -718,9 +612,6 @@ export function SyncedFiles() {
       {trackable.length > 0 && (
         <div className="space-y-2">
           <h3 className="text-sm font-medium">{t("synced.trackTitle")}</h3>
-          <p className="text-xs text-muted-foreground">
-            {t("synced.trackHelp")}
-          </p>
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {trackable.map(({ root, path }) => {
               const id = `${rootKey(root.selector)}:${path}`;

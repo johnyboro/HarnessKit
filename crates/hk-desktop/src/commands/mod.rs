@@ -172,3 +172,46 @@ pub async fn library_assignment_diff(
     .await
     .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
 }
+
+fn node_name() -> String {
+    gethostname::gethostname()
+        .into_string()
+        .unwrap_or_else(|_| "unknown-host".to_string())
+}
+
+#[tauri::command]
+pub async fn library_items(
+    state: tauri::State<'_, AppState>,
+    request: hk_core::distributed::ItemRequest,
+) -> Result<hk_core::distributed::ItemsResponse, hk_core::HkError> {
+    let (store, adapters) = (state.store.clone(), state.adapters.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = hk_core::distributed::Host {
+            store: &store,
+            adapters: &adapters,
+        };
+        hk_core::distributed::Library::new(hk_core::home_dir().join(".harnesskit"))
+            .items_with_peers(&host, &node_name(), request)
+            .map_err(|error| hk_core::HkError::Validation(format!("{error:#}")))
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}
+
+/// Background syncing, as `hk serve` does it.
+pub fn run_sync(
+    store: std::sync::Arc<parking_lot::Mutex<hk_core::store::Store>>,
+    adapters: std::sync::Arc<Vec<Box<dyn adapter::AgentAdapter>>>,
+) {
+    std::thread::spawn(move || {
+        let host = hk_core::distributed::Host {
+            store: &store,
+            adapters: &adapters,
+        };
+        hk_core::distributed::Library::new(hk_core::home_dir().join(".harnesskit")).run_sync(
+            &host,
+            &node_name(),
+            std::time::Duration::from_secs(20),
+        );
+    });
+}

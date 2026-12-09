@@ -186,3 +186,34 @@ Open **Review assigned skills** under **Local sync and trust** to see desired pa
 Start the remote web instance with `hk serve --peer-token-file ~/.harnesskit/peer-token`. The file needs an independently generated token (at least 32 characters) and owner-only permissions on Unix. Keep normal web authentication enabled; the peer token grants access only to the status endpoint. The token is never placed in the Git library.
 
 Query it from the remote environment's **Query live peer status** panel, or with `hk library peer-status https://node.example --token-file <local-token-file>`. HTTPS and loopback HTTP tunnels are accepted; redirects are refused. Status shows observed harness and profile names and a timestamped summary of the last headless reconciliation. The UI checks the returned environment and library identities, and labels a report from a different revision. It does not expose native filesystem paths or command execution. Git synchronization is independent of this endpoint.
+
+## Local-first library, direct delivery and synced items
+
+This section supersedes the earlier design where the two differ.
+
+- Every machine keeps its own library, a Git repository under
+  `~/.harnesskit/library`, created automatically. A remote is optional: it adds
+  an always-online copy and backup.
+- Registered environments trade history directly over the HarnessKit API
+  (`library_export` / `library_import`, Git bundles, token required). Whoever has
+  the other registered pulls and pushes every 20 seconds, so only one side needs
+  the registration. `nodes.json` still holds the tokens.
+- Histories are merged per unit (one file, or one skill directory). If both sides
+  changed a unit, the newer commit stays in the library, the other hash is
+  recorded in `state.json`, and the machine holding it reports a conflict. Its
+  files are not touched until a version is chosen.
+- Skills are stored whole under `skills/<agent>/<name>/` (`shared` for
+  `~/.agents/skills`). `.env*`, keys, symlinks, `node_modules` and `.git` stay
+  local; a file that looks like it holds a secret blocks publication. MCP servers
+  sync their on/off state only, because their definitions live in config files.
+- `state.json` holds the on/off value wanted everywhere. A toggle on one machine
+  is that machine's exception; a toggle in "All environments" changes the shared
+  value.
+- Each machine picks a mode per item: Off, Receive only, Ask first, Auto sync
+  (`items.json`, `bindings.json`; never shared). On/off changes made for all
+  machines apply in every mode except Off.
+- Anyone who can write to the library (the remote, or a machine's API token) can
+  change what an Auto machine runs. Use Ask first where that matters.
+
+The Advanced panels are gone from the UI. Profiles remain internal, and the CLI
+still exposes the lower-level commands.

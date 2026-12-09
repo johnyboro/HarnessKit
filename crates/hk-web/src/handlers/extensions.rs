@@ -42,8 +42,23 @@ pub async fn toggle_extension(
     Json(params): Json<ToggleParams>,
 ) -> Result<manager::ToggleOutcome> {
     blocking(move || {
-        let store = state.store.lock();
-        manager::toggle_extension_with_adapters(&store, &state.adapters, &params.id, params.enabled)
+        let (outcome, row) = {
+            let store = state.store.lock();
+            let outcome = manager::toggle_extension_with_adapters(
+                &store,
+                &state.adapters,
+                &params.id,
+                params.enabled,
+            )?;
+            (outcome, store.get_extension(&params.id)?)
+        };
+        // A choice made for this machine alone must survive the next sync.
+        if let Some(row) = row {
+            hk_core::distributed::Library::new(state.home.join(".harnesskit"))
+                .note_local_toggle(&row, params.enabled)
+                .map_err(|error| hk_core::HkError::Internal(format!("{error:#}")))?;
+        }
+        Ok(outcome)
     })
     .await
 }

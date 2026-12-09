@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-const MANIFEST: &str = "harnesskit.json";
+use super::merge::{self, FileWrite, MANIFEST};
+
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Serialize)]
@@ -171,7 +172,7 @@ pub struct EnvironmentDefinition {
 }
 
 impl LibraryManifest {
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             self.version == 1,
             "Unsupported library version {}",
@@ -314,7 +315,9 @@ impl Library {
         git::run(None, &["check-ref-format", &format!("refs/heads/{branch}")])?;
         let _lock = self.lock()?;
         let dir = self.checkout();
-        ensure!(!dir.exists(), "A library is already connected");
+        if dir.exists() {
+            return self.add_remote(remote, branch);
+        }
         let staging = tempfile::tempdir_in(&self.data_dir)?;
         let path = staging.path().join("checkout");
         let target = path.to_str().context("Library path is not UTF-8")?;
@@ -604,7 +607,7 @@ impl Library {
     ) -> Result<LibrarySnapshot, HkError> {
         let internal = |error: anyhow::Error| HkError::Internal(format!("{error:#}"));
         let _lock = self.lock().map_err(internal)?;
-        let mut snapshot = self.refresh_locked().map_err(internal)?;
+        let mut snapshot = self.current_locked().map_err(internal)?;
         if snapshot.revision != expected_revision {
             return Err(HkError::Conflict(
                 "Library changed; reload it and try again".into(),
@@ -641,49 +644,135 @@ impl Library {
         self.refresh_locked()
     }
 
+    /// The newest revision available: the remote's when reachable, otherwise
+    /// the local one, so an unreachable remote never blocks local changes.
+    pub(super) fn current_locked(&self) -> Result<LibrarySnapshot> {
+        self.refresh_locked().or_else(|_| self.status())
+    }
+
+    /// The remote address, when this library has one.
+    pub fn remote(&self) -> Option<String> {
+        git::run(
+            Some(&self.checkout()),
+            &["config", "--get", "remote.origin.url"],
+        )
+        .ok()
+        .filter(|url| !url.is_empty())
+    }
+
+    fn remote_branch(&self) -> Result<String> {
+        let dir = self.checkout();
+        if let Ok(branch) = git::run(Some(&dir), &["config", "--get", "hk.branch"]) {
+            return Ok(branch);
+        }
+        let head = git::run(Some(&dir), &["symbolic-ref", "HEAD"])?;
+        Ok(head.trim_start_matches("refs/heads/").to_owned())
+    }
+
+    /// Merge what the remote has and send it what it lacks.
     pub(super) fn refresh_locked(&self) -> Result<LibrarySnapshot> {
         let dir = self.checkout();
-        let previous = read_snapshot(&dir, "HEAD")?;
+        read_snapshot(&dir, "HEAD")?;
+        if self.remote().is_none() {
+            return self.status();
+        }
         let hooks = format!("core.hooksPath={}/disabled-hooks", self.data_dir.display());
+        let tracking = format!("refs/remotes/origin/{}", self.remote_branch()?);
+        let tracked = || git::run(Some(&dir), &["rev-parse", "--verify", "--quiet", &tracking]);
+        let before = tracked().ok();
         git::run(Some(&dir), &["-c", &hooks, "fetch", "--no-tags", "origin"]).map_err(|_| {
             anyhow::anyhow!(
                 "Could not fetch the library; the last accepted revision is still available"
             )
         })?;
-        let next = read_snapshot(&dir, "@{upstream}")?;
-        ensure!(
-            next.manifest.id == previous.manifest.id,
-            "Library ID changed"
-        );
-        git::run(
-            Some(&dir),
-            &[
-                "merge-base",
-                "--is-ancestor",
-                &previous.revision,
-                &next.revision,
-            ],
-        )
-        .context("Library history diverged; refusing to replace the accepted revision")?;
-        git::run(
+        if let Ok(after) = tracked() {
+            // Someone rewound the remote. Pushing would silently undo that.
+            if let Some(before) = before
+                && git::run(
+                    Some(&dir),
+                    &["merge-base", "--is-ancestor", &before, &after],
+                )
+                .is_err()
+            {
+                let _ = git::run(Some(&dir), &["update-ref", &tracking, &before]);
+                anyhow::bail!(
+                    "The remote history was rewritten; refusing to replace the accepted revision"
+                );
+            }
+            merge::integrate(&dir, &tracking)?;
+        }
+        self.push()?;
+        self.status()
+    }
+
+    /// Send local commits to the remote, if there is one. A failure leaves them
+    /// local; the next pass tries again.
+    fn push(&self) -> Result<()> {
+        if self.remote().is_none() {
+            return Ok(());
+        }
+        let dir = self.checkout();
+        let head = git::run(Some(&dir), &["rev-parse", "HEAD"])?;
+        let branch = self.remote_branch()?;
+        let tracking = format!("refs/remotes/origin/{branch}");
+        if git::run(Some(&dir), &["rev-parse", "--verify", "--quiet", &tracking])
+            .is_ok_and(|remote| remote == head)
+        {
+            return Ok(());
+        }
+        let hooks = format!("core.hooksPath={}/disabled-hooks", self.data_dir.display());
+        let _ = git::run(
             Some(&dir),
             &[
                 "-c",
                 &hooks,
-                "update-ref",
-                "HEAD",
-                &next.revision,
-                &previous.revision,
+                "push",
+                "origin",
+                &format!("{head}:refs/heads/{branch}"),
             ],
-        )?;
-        Ok(next)
+        );
+        Ok(())
+    }
+
+    /// Attach a remote to a library that was created locally.
+    fn add_remote(&self, remote: &str, branch: &str) -> Result<LibrarySnapshot> {
+        ensure!(self.remote().is_none(), "A library is already connected");
+        let dir = self.checkout();
+        git::run(Some(&dir), &["remote", "add", "origin", remote])?;
+        let result = git::run(Some(&dir), &["config", "hk.branch", branch])
+            .map_err(anyhow::Error::from)
+            .and_then(|_| self.refresh_locked());
+        if result.is_err() {
+            let _ = git::run(Some(&dir), &["remote", "remove", "origin"]);
+        }
+        result
+    }
+
+    pub fn disconnect(&self) -> Result<()> {
+        let _lock = self.lock()?;
+        if self.remote().is_some() {
+            git::run(Some(&self.checkout()), &["remote", "remove", "origin"])?;
+        }
+        Ok(())
+    }
+
+    pub fn export_bundle(&self) -> Result<(String, Vec<u8>)> {
+        let _lock = self.lock()?;
+        Ok((self.status()?.revision, merge::export(&self.checkout())?))
+    }
+
+    pub fn import_bundle(&self, bundle: &[u8]) -> Result<String> {
+        let _lock = self.lock()?;
+        merge::import(&self.checkout(), bundle)?;
+        self.push()?;
+        Ok(self.status()?.revision)
     }
 
     pub(super) fn data_dir(&self) -> &Path {
         &self.data_dir
     }
 
-    fn checkout(&self) -> PathBuf {
+    pub(super) fn checkout(&self) -> PathBuf {
         self.data_dir.join("library")
     }
 
@@ -700,8 +789,7 @@ impl Library {
         read_blob(&dir, revision, path, MAX_MANIFEST_BYTES).map(Some)
     }
 
-    /// Publish one validated blob without checking out repository files or
-    /// applying Git attribute filters.
+    /// Commit one validated file, then offer it to the remote.
     pub(super) fn publish_asset(
         &self,
         parent: &str,
@@ -709,50 +797,13 @@ impl Library {
         content: &str,
         message: &str,
     ) -> Result<String> {
-        use std::io::Write;
-        let dir = self.checkout();
-        let run = |args: &[&str]| git::run(Some(&dir), args);
-        let branch = run(&["symbolic-ref", "HEAD"])?;
-        ensure!(
-            branch.starts_with("refs/heads/"),
-            "Expected a library branch"
-        );
-        let mut file = tempfile::NamedTempFile::new_in(&self.data_dir)?;
-        file.write_all(content.as_bytes())?;
-        file.flush()?;
-        let file_path = file.path().to_str().context("Library path is not UTF-8")?;
-        let blob = run(&["hash-object", "-w", "--no-filters", "--", file_path])?;
-        // The private index is covered by the library lock and rebuilt on retry.
-        run(&["read-tree", parent])?;
-        run(&[
-            "update-index",
-            "--add",
-            "--cacheinfo",
-            &format!("100644,{blob},{path}"),
-        ])?;
-        let tree = run(&["write-tree"])?;
-        // Containers and fresh servers often have no Git identity. Library
-        // commits then use a neutral one rather than refusing to publish.
-        let configured = |key: &str| run(&["config", "--get", key]).is_ok_and(|v| !v.is_empty());
-        let mut commit_args = Vec::new();
-        if !(configured("user.name") && configured("user.email")) {
-            commit_args.extend([
-                "-c",
-                "user.name=HarnessKit",
-                "-c",
-                "user.email=harnesskit@localhost",
-            ]);
-        }
-        commit_args.extend(["commit-tree", &tree, "-p", parent, "-m", message]);
-        let commit = run(&commit_args)
-            .context("Could not create library commit; check your Git author configuration")?;
-        let hooks = format!("core.hooksPath={}/disabled-hooks", self.data_dir.display());
-        // The commit is a direct child of parent. The explicit lease also
-        // rejects a remote branch that was rewound or deleted since fetch.
-        run(&["-c", &hooks, "push", &format!("--force-with-lease={branch}:{parent}"), "origin", &format!("{commit}:{branch}")])
-            .map_err(|_| anyhow::anyhow!("Could not publish the library update; retry after checking connectivity, permissions, and remote changes"))?;
-        run(&["-c", &hooks, "update-ref", "HEAD", &commit, parent])
-            .context("Git accepted the push, but the local revision did not advance; refresh before retrying")?;
+        let write = FileWrite {
+            path: path.to_owned(),
+            content: content.as_bytes().to_vec(),
+            executable: false,
+        };
+        let commit = merge::commit(&self.checkout(), parent, &[write], &[], message)?;
+        self.push()?;
         Ok(commit)
     }
 
@@ -799,7 +850,7 @@ pub(super) fn validate_remote(remote: &str) -> Result<()> {
     Ok(())
 }
 
-fn read_snapshot(dir: &Path, reference: &str) -> Result<LibrarySnapshot> {
+pub(super) fn read_snapshot(dir: &Path, reference: &str) -> Result<LibrarySnapshot> {
     ensure!(
         fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.file_type().is_dir())
             && fs::symlink_metadata(dir.join(".git"))
