@@ -50,6 +50,20 @@ pub async fn environment_overview()
 }
 
 #[tauri::command]
+pub async fn setup_library(
+    setup: hk_core::distributed::LibrarySetup,
+) -> Result<hk_core::distributed::EnvironmentOverview, hk_core::HkError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = hk_core::home_dir();
+        hk_core::distributed::Library::new(home.join(".harnesskit"))
+            .setup(&home, setup)
+            .map_err(|error| hk_core::HkError::Validation(error.to_string()))
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}
+
+#[tauri::command]
 pub async fn update_environment_assignments(
     change: hk_core::distributed::EnvironmentAssignments,
 ) -> Result<hk_core::distributed::LibrarySnapshot, hk_core::HkError> {

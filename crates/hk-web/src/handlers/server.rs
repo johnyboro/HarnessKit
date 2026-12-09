@@ -4,8 +4,8 @@ use axum::http::header;
 use hk_core::HkError;
 use hk_core::distributed::{
     Binding, BindingRequest, DocumentReport, DocumentRequest, EnvironmentAssignments,
-    EnvironmentOverview, Library, LibraryDiff, LibraryEdit, LibraryHistoryEntry, LibrarySnapshot,
-    Reconciliation,
+    EnvironmentOverview, Library, LibraryDiff, LibraryEdit, LibraryHistoryEntry, LibrarySetup,
+    LibrarySnapshot, Reconciliation,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,23 @@ pub async fn environment_overview(
         Library::new(state.home.join(".harnesskit"))
             .overview(&state.home)
             .map_err(|error| HkError::Internal(format!("{error:#}")))
+    })
+    .await
+}
+
+pub async fn setup_library(
+    State(state): State<WebState>,
+    Json(setup): Json<LibrarySetup>,
+) -> Result<Json<EnvironmentOverview>, ApiError> {
+    if state.token.is_none() {
+        return Err(ApiError::forbidden(
+            "Library setup requires web token authentication",
+        ));
+    }
+    blocking(move || {
+        Library::new(state.home.join(".harnesskit"))
+            .setup(&state.home, setup)
+            .map_err(|error| HkError::Validation(error.to_string()))
     })
     .await
 }

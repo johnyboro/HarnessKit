@@ -141,6 +141,8 @@ enum EnvironmentCommand {
 
 #[derive(Subcommand)]
 enum LibraryCommand {
+    /// Print a starter harnesskit.json with the existing local identity, if initialized
+    Template,
     /// Connect to a Git branch containing harnesskit.json
     Connect {
         remote: String,
@@ -324,6 +326,10 @@ fn main() -> Result<()> {
     if let Commands::Library { action } = cli.command {
         let library = hk_core::distributed::Library::new(hk_data_dir());
         let snapshot = match action {
+            LibraryCommand::Template => {
+                println!("{}", serde_json::to_string_pretty(&library.template()?)?);
+                return Ok(());
+            }
             LibraryCommand::Connect { remote, branch } => library.connect(&remote, &branch)?,
             LibraryCommand::Status => library.status()?,
             LibraryCommand::Refresh => library.refresh()?,

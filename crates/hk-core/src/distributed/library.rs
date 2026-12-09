@@ -36,6 +36,13 @@ pub struct EnvironmentAssignments {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LibrarySetup {
+    Initialize { name: String },
+    Connect { remote: String, branch: String },
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryEdit {
     pub expected_revision: String,
@@ -226,6 +233,40 @@ pub struct Library {
 impl Library {
     pub fn new(data_dir: PathBuf) -> Self {
         Self { data_dir }
+    }
+
+    pub fn setup(&self, home: &Path, setup: LibrarySetup) -> Result<EnvironmentOverview> {
+        match setup {
+            LibrarySetup::Initialize { name } => {
+                EnvironmentIdentity::initialize(&self.data_dir, &name)?;
+            }
+            LibrarySetup::Connect { remote, branch } => {
+                self.connect(&remote, &branch)?;
+            }
+        }
+        self.overview(home)
+    }
+
+    pub fn template(&self) -> Result<LibraryManifest> {
+        let mut environments = BTreeMap::new();
+        if let Some(identity) = EnvironmentIdentity::load(&self.data_dir)? {
+            environments.insert(
+                identity.id,
+                EnvironmentDefinition {
+                    name: identity.name,
+                    profiles: Vec::new(),
+                    skills: SkillSelection::default(),
+                },
+            );
+        }
+        Ok(LibraryManifest {
+            version: 1,
+            id: Uuid::new_v4(),
+            default_policy: SyncPolicy::Manual,
+            profiles: BTreeMap::new(),
+            environments,
+            skill_groups: BTreeMap::new(),
+        })
     }
 
     pub fn connect(&self, remote: &str, branch: &str) -> Result<LibrarySnapshot> {

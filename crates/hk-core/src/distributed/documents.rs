@@ -19,6 +19,10 @@ pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
         | (Harness::Opencode, "AGENTS.md")
         | (Harness::Hermes, "SOUL.md") => Ok(AssetKind::Instructions),
         (Harness::Codex, "hooks.json") => Ok(AssetKind::Hook),
+        (Harness::Hermes, path) if path.starts_with("mcp/") => {
+            validate_document_path(path, &["mcp/"], ".yaml")?;
+            Ok(AssetKind::Mcp)
+        }
         (Harness::Codex, path) if path.starts_with("mcp/") => {
             validate_document_path(path, &["mcp/"], ".toml")?;
             Ok(AssetKind::Mcp)

@@ -62,6 +62,8 @@ The first library increment reads desired state. Create a Git branch with a root
 
 Generate a new UUID for the library and each profile. Use the UUID from `hk environment status` for each environment key. `hk library refresh` accepts validated fast-forwards and `hk library status` reads the last accepted revision offline. The managed clone holds Git objects without checking out incoming files.
 
+`hk library template` prints a starter manifest with a new library UUID and the local identity if one exists. Commit it as `harnesskit.json` in an ordinary authoring clone. The **Environments** page can create the local identity and connect to an existing Git branch; token authentication is required for these setup operations in web mode.
+
 ## First tracked asset: Codex reasoning effort
 
 1. In `harnesskit.json`, add a profile with `"harness": "codex"` and `"assets": ["codex_reasoning_effort"]`, and assign its UUID to the environments that should receive it.
@@ -142,6 +144,8 @@ An OpenCode profile can also track a synthetic native fragment path, such as `"d
 Only credential-free HTTPS endpoints with OAuth disabled are supported. Local command execution, headers, OAuth, and embedded URL credentials are rejected. The fragment uses the same reviewed-SHA workflow as a document. Applying it changes only the named server in the selected OpenCode JSON/JSONC file, leaving other MCP entries and configuration in place. If both local config variants exist, the operation requires the local precedence to be resolved first.
 
 Codex profiles can track `"mcp/research.toml"` in the same way, using a native fragment with a single `[mcp_servers.research]` table and a credential-free HTTPS `url`. Applying the fragment changes only that server in `config.toml` and preserves comments and unrelated settings. Both fragment types follow the four sync modes and the same local trust rules as other sensitive assets.
+
+Hermes profiles can track `"mcp/research.yaml"` with a native `mcp_servers: { research: { url: "https://mcp.example.com/api" } }` fragment. The fragment may also set `enabled` or opt into `transport: sse`. The YAML edit preserves comments, uses the selected named profile, and is verified against the expected configuration before replacement. Command execution, headers, and credentials stay outside the shared fragment.
 
 ## Persistent skill groups
 

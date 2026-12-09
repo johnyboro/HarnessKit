@@ -334,7 +334,8 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         "id": "fd4471cc-9945-45da-8a8e-550cc8ba79d8",
         "default_policy": "automatic",
         "profiles": {
-            (hermes): { "harness": "hermes", "name": "Research", "documents": {"SOUL.md": null} },
+            (hermes): { "harness": "hermes", "name": "Research",
+                "documents": {"SOUL.md": null, "mcp/reference.yaml": "subscribe"} },
             (opencode): { "harness": "opencode", "name": "Research agent",
                 "documents": {"agents/research.md": "subscribe", "mcp/reference.jsonc": "manual"} }
         },
@@ -353,6 +354,13 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
     fs::create_dir_all(mcp_path.parent().unwrap()).unwrap();
     let mcp_text = r#"{"mcp":{"reference":{"type":"remote","url":"https://mcp.example.test/api","oauth":false}}}"#;
     fs::write(&mcp_path, mcp_text).unwrap();
+    let hermes_mcp = author.join(format!("profiles/{hermes}/mcp/reference.yaml"));
+    fs::create_dir_all(hermes_mcp.parent().unwrap()).unwrap();
+    fs::write(
+        hermes_mcp,
+        "mcp_servers:\n  reference:\n    url: https://mcp.example.test/hermes\n",
+    )
+    .unwrap();
     let url = format!("file://{}", repo.display());
     git(&author, &["add", "--all"]);
     git(&author, &["commit", "-m", "Define tracked documents"]);
@@ -364,7 +372,11 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
     let second_profile = second.join(".hermes/profiles/work");
     for path in [&first_profile, &second_profile] {
         fs::create_dir_all(path).unwrap();
-        fs::write(path.join("config.yaml"), "model: local\n").unwrap();
+        fs::write(
+            path.join("config.yaml"),
+            "# Keep local settings\nmodel: local\n",
+        )
+        .unwrap();
     }
     let soul = "\n# Research\r\nUse primary sources.\r\n\r\n";
     fs::write(first_profile.join("SOUL.md"), soul).unwrap();
@@ -542,17 +554,36 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         library(&second, &["document", opencode, "mcp/reference.jsonc"])["status"],
         "current"
     );
-    library(&second, &["bind", hermes, "--native-profile", "work"]);
+    library(
+        &second,
+        &[
+            "bind",
+            hermes,
+            "--native-profile",
+            "work",
+            "--trust-document",
+            "mcp/reference.yaml",
+        ],
+    );
     library(&second, &["bind", opencode]);
     let node = library(&second, &["sync"]);
     assert_eq!(node["profiles"].as_array().unwrap().len(), 2);
     for profile in node["profiles"].as_array().unwrap() {
         assert_eq!(profile["pending_binding"], false);
         for document in profile["documents"].as_object().unwrap().values() {
-            assert_eq!(document["Ok"]["status"], "current");
+            let status = document["Ok"]["status"].as_str().unwrap();
+            assert!(matches!(status, "current" | "applied"));
             assert!(document["Ok"].get("content").is_none());
         }
     }
+    let config = fs::read_to_string(second_profile.join("config.yaml")).unwrap();
+    assert!(config.contains("# Keep local settings\nmodel: local\n"));
+    assert!(config.contains("https://mcp.example.test/hermes"));
+    assert!(
+        !fs::read_to_string(first_profile.join("config.yaml"))
+            .unwrap()
+            .contains("mcp_servers")
+    );
 
     git(&author, &["pull", "--ff-only", &url, "main"]);
     let remote_soul = author.join(format!("profiles/{hermes}/SOUL.md"));

@@ -23,6 +23,86 @@ type EnvironmentOverview = {
 
 const card = "space-y-3 rounded-xl border border-border bg-card p-5";
 
+function SetupForm({
+  kind,
+  saved,
+}: {
+  kind: "initialize" | "connect";
+  saved: (overview: EnvironmentOverview) => void;
+}) {
+  const { t } = useTranslation("environments");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const field = "rounded-lg border border-border bg-background px-2 py-1";
+  return (
+    <form
+      className="space-y-2 text-sm"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const input = new FormData(event.currentTarget);
+        setBusy(true);
+        setError(undefined);
+        const setup =
+          kind === "initialize"
+            ? { kind, name: String(input.get("name")).trim() }
+            : {
+                kind,
+                remote: String(input.get("remote")).trim(),
+                branch: String(input.get("branch")).trim(),
+              };
+        try {
+          saved(
+            await transport<EnvironmentOverview>("setup_library", { setup }),
+          );
+        } catch (failure) {
+          setError(String(failure));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <fieldset disabled={busy} className="space-y-2">
+        <legend className="sr-only">
+          {kind === "initialize"
+            ? t("initializeIdentity")
+            : t("connectLibrary")}
+        </legend>
+        {kind === "initialize" ? (
+          <label className="flex flex-col gap-1">
+            {t("environmentName")}
+            <input className={field} name="name" required />
+          </label>
+        ) : (
+          <>
+            <label className="flex flex-col gap-1">
+              {t("libraryRemote")}
+              <input className={field} name="remote" required />
+            </label>
+            <label className="flex flex-col gap-1">
+              {t("libraryBranch")}
+              <input
+                className={field}
+                name="branch"
+                defaultValue="main"
+                required
+              />
+            </label>
+          </>
+        )}
+        <button
+          type="submit"
+          className="rounded-lg border border-border px-3 py-1.5 hover:bg-muted"
+        >
+          {kind === "initialize"
+            ? t("initializeIdentity")
+            : t("connectLibrary")}
+        </button>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
 function AssignmentEditor({
   library,
   environment,
@@ -203,6 +283,9 @@ export default function EnvironmentsPage() {
             <p className="text-sm text-muted-foreground">
               {overview.local?.name ?? t("noIdentity")}
             </p>
+            {!overview.local && (
+              <SetupForm kind="initialize" saved={setOverview} />
+            )}
             {overview.roots.length === 0 && <p>{t("noRoots")}</p>}
             {overview.roots.map(({ selector, path, assets }) => (
               <details
@@ -230,7 +313,10 @@ export default function EnvironmentsPage() {
           <section className={card}>
             <h2 className="font-semibold">{t("desired")}</h2>
             {!library ? (
-              <p>{t("noLibrary")}</p>
+              <>
+                <p>{t("noLibrary")}</p>
+                <SetupForm kind="connect" saved={setOverview} />
+              </>
             ) : (
               <>
                 <p className="text-sm text-muted-foreground">

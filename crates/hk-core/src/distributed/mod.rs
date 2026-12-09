@@ -3,6 +3,7 @@
 mod bindings;
 mod codex_mcp;
 mod documents;
+mod hermes_mcp;
 mod inventory;
 mod library;
 mod native_file;
@@ -17,7 +18,7 @@ pub use documents::{DocumentAction, DocumentReport, DocumentRequest, DocumentRev
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
 pub use library::{
     EnvironmentAssignments, EnvironmentOverview, Library, LibraryDiff, LibraryEdit,
-    LibraryEditKind, LibraryHistoryEntry, LibrarySnapshot,
+    LibraryEditKind, LibraryHistoryEntry, LibrarySetup, LibrarySnapshot,
 };
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
 pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference};

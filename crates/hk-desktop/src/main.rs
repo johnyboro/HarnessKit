@@ -35,6 +35,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::environment_overview,
+            commands::setup_library,
             commands::update_environment_assignments,
             commands::edit_library,
             commands::bind_library_profile,
