@@ -149,6 +149,15 @@ Codex profiles can track `"mcp/research.toml"` in the same way, using a native f
 
 Hermes profiles can track `"mcp/research.yaml"` with a native `mcp_servers: { research: { url: "https://mcp.example.com/api" } }` fragment. The fragment may also set `enabled` or opt into `transport: sse`. The YAML edit preserves comments, uses the selected named profile, and is verified against the expected configuration before replacement. Command execution, headers, and credentials stay outside the shared fragment.
 
+Hermes profiles can track `"settings/max-turns.yaml"` with `agent: { max_turns: 75 }`. The bounded integer is the only shared value. Codex profiles can track `"plugins/example@local.toml"` with `[plugins."example@local"]` and `enabled = true`. This only updates the declaration; it does not install plugins or configure marketplaces. A change to the declaration requires explicit review even with standing trust. Both projections preserve unrelated native settings.
+
+### Recovering a sync
+
+- If Git is offline, `hk library status` shows the last accepted revision. Check the `fetch_error` in `hk library sync`; rerun sync once the remote is reachable.
+- If an update is rejected because the upstream branch was rewritten, restore a fast-forward history on the remote. Use a revert commit for rollbacks so other environments can accept the change.
+- On a local conflict, review both versions before editing. For instruction files, preview the three-way merge and apply the reviewed digest if the merge is clean. For other file types, save the local edit separately and make the reviewed change in the native harness or the Git authoring clone.
+- Back up native files and `~/.harnesskit` before relocating a root. Rebind the profile at its new location and review its pending changes before regranting trust.
+
 ## Persistent skill groups
 
 Define `skill_groups` as a map from group UUID to `{ "name": "...", "members": [...] }`. A member contains an exact followed repository URL and a repository-relative skill directory, for example `{"repository":"https://git.example/me/skills.git","path":"skills/research"}`. Use `"."` for a single skill at a repository root. Profiles and environments can reference group UUIDs via `"skills": {"groups": [...]}`, add individual references with `include`, and remove references with `exclude`. Profile exclusions apply first; environment includes and exclusions then override the resulting set.

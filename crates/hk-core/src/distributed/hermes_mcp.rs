@@ -1,14 +1,14 @@
 //! One remote server in Hermes's native YAML. Credentials and unrelated
 //! settings are intentionally not part of the shared fragment.
 
+use super::hermes_yaml::{mapping, parse, set};
 use super::native_file::{read_regular, replace};
 use super::remote_mcp::validate_url;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_yaml::{Mapping, Value};
+use serde_yaml::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 const SERVERS: &str = "mcp_servers";
 
@@ -45,27 +45,9 @@ impl RemoteServer {
     }
 }
 
-fn parse(text: &str) -> Result<Mapping> {
-    serde_yaml::from_str::<Value>(text)
-        .map_err(|_| anyhow::anyhow!("Invalid Hermes YAML configuration"))?
-        .as_mapping()
-        .cloned()
-        .context("Hermes configuration must be a mapping")
-}
-
-fn servers(doc: &Mapping) -> Result<Option<&Mapping>> {
-    doc.get(SERVERS)
-        .map(|value| {
-            value
-                .as_mapping()
-                .context("Hermes mcp_servers must be a mapping")
-        })
-        .transpose()
-}
-
 fn decode_fragment(text: &str, name: &str) -> Result<RemoteServer> {
     let doc = parse(text)?;
-    let servers = servers(&doc)?.context("Missing mcp_servers mapping")?;
+    let servers = mapping(&doc, SERVERS)?.context("Missing mcp_servers mapping")?;
     ensure!(
         doc.len() == 1 && servers.len() == 1,
         "MCP fragment must contain only the selected entry"
@@ -93,7 +75,7 @@ impl NativeMcp {
         let path = root.join("config.yaml");
         let original = read_regular(&path)?;
         let doc = parse(original.as_deref().unwrap_or("{}"))?;
-        let content = servers(&doc)?
+        let content = mapping(&doc, SERVERS)?
             .and_then(|servers| servers.get(name))
             .cloned()
             .map(|value| RemoteServer::read(value)?.fragment(name))
@@ -108,30 +90,6 @@ impl NativeMcp {
     pub(super) fn deploy(self, name: &str, text: &str) -> Result<()> {
         let incoming = decode_fragment(text, name)?;
         let seed = self.original.as_deref().unwrap_or("{}");
-        let mut expected = parse(seed)?;
-        let servers = expected
-            .entry(Value::from(SERVERS))
-            .or_insert_with(|| Value::Mapping(Mapping::new()))
-            .as_mapping_mut()
-            .context("Hermes mcp_servers must be a mapping")?;
-        servers.insert(Value::from(name), serde_yaml::to_value(&incoming)?);
-
-        let yaml = yaml_edit::YamlFile::from_str(seed).map_err(|_| {
-            anyhow::anyhow!("Cannot edit Hermes YAML without changing its formatting")
-        })?;
-        let document = yaml
-            .documents()
-            .next()
-            .context("Missing Hermes YAML document")?;
-        if document.get_mapping(SERVERS).is_none() {
-            ensure!(
-                document.set(SERVERS, yaml_edit::Mapping::new()),
-                "Could not create mcp_servers"
-            );
-        }
-        let servers = document
-            .get_mapping(SERVERS)
-            .context("Could not edit mcp_servers")?;
         let entry = yaml_edit::Mapping::new();
         entry.set("url", incoming.url.as_str());
         if let Some(enabled) = incoming.enabled {
@@ -140,12 +98,13 @@ impl NativeMcp {
         if incoming.transport.is_some() {
             entry.set("transport", "sse");
         }
-        servers.set(name, entry);
-        let rendered = yaml.to_string();
-        ensure!(
-            parse(&rendered)? == expected,
-            "Refusing an MCP update that changes unrelated Hermes settings"
-        );
+        let rendered = set(
+            seed,
+            Some(SERVERS),
+            name,
+            serde_yaml::to_value(&incoming)?,
+            entry,
+        )?;
         replace(&self.path, self.original.as_deref(), &rendered)
     }
 }

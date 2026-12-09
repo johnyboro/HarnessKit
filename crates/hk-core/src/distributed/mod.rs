@@ -4,6 +4,7 @@ mod bindings;
 mod codex_mcp;
 mod documents;
 mod hermes_mcp;
+mod hermes_yaml;
 mod inventory;
 mod library;
 mod native_file;
@@ -12,6 +13,7 @@ mod peer;
 mod preferences;
 mod remote_mcp;
 mod roots;
+mod settings_projection;
 mod skill_deployment;
 mod skill_groups;
 
@@ -71,6 +73,7 @@ pub enum AssetKind {
     Command,
     Hook,
     Mcp,
+    Plugin,
 }
 
 /// Shared identity, independent of a machine's root name and absolute paths.

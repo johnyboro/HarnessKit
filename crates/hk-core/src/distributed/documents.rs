@@ -4,6 +4,7 @@
 use super::library::SyncPolicy;
 use super::native_file::{MAX_BYTES, read_regular, replace, save_state, validate_portable_slug};
 use super::remote_mcp::{self, NativeMcp};
+use super::settings_projection::Setting;
 use super::{AssetIdentity, AssetKind, EnvironmentIdentity, Harness, Library, discover};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,15 @@ pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
         | (Harness::Opencode, "AGENTS.md")
         | (Harness::Hermes, "SOUL.md") => Ok(AssetKind::Instructions),
         (Harness::Codex, "hooks.json") => Ok(AssetKind::Hook),
+        (Harness::Hermes, "settings/max-turns.yaml") => Ok(AssetKind::Settings),
+        (Harness::Codex, path) if path.starts_with("plugins/") => {
+            let (plugin, marketplace) = plugin_name(path)?
+                .split_once('@')
+                .context("Expected a plugin@marketplace identifier")?;
+            validate_portable_slug(plugin, 48)?;
+            validate_portable_slug(marketplace, 48)?;
+            Ok(AssetKind::Plugin)
+        }
         (Harness::Hermes, path) if path.starts_with("mcp/") => {
             validate_document_path(path, &["mcp/"], ".yaml")?;
             Ok(AssetKind::Mcp)
@@ -47,6 +57,12 @@ pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
         }
         _ => bail!("Unsupported native document path"),
     }
+}
+
+fn plugin_name(path: &str) -> Result<&str> {
+    path.strip_prefix("plugins/")
+        .and_then(|path| path.strip_suffix(".toml"))
+        .context("Unsupported plugin declaration path")
 }
 
 fn validate_document_path(path: &str, prefixes: &[&str], suffix: &str) -> Result<()> {
@@ -440,8 +456,14 @@ impl Library {
         } else {
             None
         };
-        let incoming_comparison = match (mcp_name, incoming.as_deref()) {
-            (Some(name), Some(text)) => Some(sha256(&remote_mcp::normalize(
+        let setting = match kind {
+            AssetKind::Settings => Some(Setting::HermesMaxTurns),
+            AssetKind::Plugin => Some(Setting::CodexPlugin(plugin_name(relative)?)),
+            _ => None,
+        };
+        let incoming_comparison = match (setting, mcp_name, incoming.as_deref()) {
+            (Some(setting), _, Some(text)) => Some(sha256(&setting.normalize(text)?)),
+            (_, Some(name), Some(text)) => Some(sha256(&remote_mcp::normalize(
                 definition.harness,
                 text,
                 name,
@@ -475,9 +497,11 @@ impl Library {
         let native_mcp = mcp_name
             .map(|name| NativeMcp::read(definition.harness, &root, name))
             .transpose()?;
-        let local = match &native_mcp {
-            Some(config) => config.content(),
-            None => {
+        let native_setting = setting.map(|setting| setting.read(&root)).transpose()?;
+        let local = match (&native_setting, &native_mcp) {
+            (Some(setting), _) => setting.content.clone(),
+            (_, Some(config)) => config.content(),
+            _ => {
                 ensure_parent(&root, &path, false)?;
                 read_regular(&path)?
             }
@@ -530,12 +554,22 @@ impl Library {
                 }
             }
         }
-        let safe_to_download = kind == AssetKind::Instructions;
+        let safe_to_download = matches!(kind, AssetKind::Instructions | AssetKind::Settings);
         if let DocumentAction::Reconcile {
             trusted_download,
             trusted_publish,
         } = action
         {
+            // Enabling or disabling a plugin changes which code the native
+            // harness can run, so a standing grant cannot approve the change.
+            if kind == AssetKind::Plugin
+                && (report.status == DocumentStatus::ReadyToApply
+                    || (report.status == DocumentStatus::LocalChange
+                        && trusted_publish
+                        && policy.publishes_automatically()))
+            {
+                report.status = DocumentStatus::NeedsReview;
+            }
             if report.status == DocumentStatus::ReadyToApply
                 && !safe_to_download
                 && !trusted_download
@@ -595,7 +629,9 @@ impl Library {
                 let incoming = incoming.as_deref().context("Missing incoming document")?;
                 validate_document(definition.harness, kind, incoming)?;
                 if report.status == DocumentStatus::ReadyToApply {
-                    if let Some((config, name)) = native_mcp.zip(mcp_name) {
+                    if let Some((setting, config)) = setting.zip(native_setting) {
+                        setting.deploy(config, incoming)?;
+                    } else if let Some((config, name)) = native_mcp.zip(mcp_name) {
                         config.deploy(name, incoming)?;
                     } else {
                         ensure_parent(&root, &path, true)?;

@@ -335,7 +335,7 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         "default_policy": "automatic",
         "profiles": {
             (hermes): { "harness": "hermes", "name": "Research",
-                "documents": {"SOUL.md": null, "mcp/reference.yaml": "subscribe"} },
+                 "documents": {"SOUL.md": null, "mcp/reference.yaml": "subscribe", "settings/max-turns.yaml": "subscribe"} },
             (opencode): { "harness": "opencode", "name": "Research agent",
                 "documents": {"agents/research.md": "subscribe", "mcp/reference.jsonc": "manual"} }
         },
@@ -361,6 +361,9 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
         "mcp_servers:\n  reference:\n    url: https://mcp.example.test/hermes\n",
     )
     .unwrap();
+    let turns = author.join(format!("profiles/{hermes}/settings/max-turns.yaml"));
+    fs::create_dir_all(turns.parent().unwrap()).unwrap();
+    fs::write(turns, "agent:\n  max_turns: 75\n").unwrap();
     let url = format!("file://{}", repo.display());
     git(&author, &["add", "--all"]);
     git(&author, &["commit", "-m", "Define tracked documents"]);
@@ -579,6 +582,7 @@ fn named_hermes_profiles_and_opencode_agents_require_byte_specific_approval() {
     let config = fs::read_to_string(second_profile.join("config.yaml")).unwrap();
     assert!(config.contains("# Keep local settings\nmodel: local\n"));
     assert!(config.contains("https://mcp.example.test/hermes"));
+    assert!(config.contains("max_turns: 75"));
     assert!(
         !fs::read_to_string(first_profile.join("config.yaml"))
             .unwrap()
