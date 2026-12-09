@@ -586,8 +586,18 @@ export function SyncedFiles() {
         });
       }
       const name = profileName(root.selector);
+      // Prefer the profile already bound to this folder: only one profile can
+      // own a destination, whatever it happens to be called.
+      const bound = Object.entries(overview?.bindings ?? {}).find(
+        ([id, entry]) =>
+          snapshot.manifest.profiles[id] &&
+          rootKey(entry.selector) === rootKey(root.selector),
+      )?.[0];
       const existing = Object.entries(snapshot.manifest.profiles).find(
-        ([, p]) => p.name === name && p.harness === root.selector.harness,
+        ([id, p]) =>
+          bound
+            ? id === bound
+            : p.name === name && p.harness === root.selector.harness,
       );
       const documents = new Set(Object.keys(existing?.[1].documents ?? {}));
       documents.add(path);
