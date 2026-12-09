@@ -21,10 +21,68 @@ fn test_state() -> (WebState, tempfile::TempDir) {
         adapters: Arc::new(adapter::all_adapters()),
         pending_clones: Default::default(),
         token: None,
+        peer_token: None,
         node_name: "test-node".to_string(),
         home,
     };
     (state, tmp)
+}
+
+#[tokio::test]
+async fn peer_status_is_opt_in_and_the_peer_token_cannot_access_administration() {
+    let (mut state, _tmp) = test_state();
+    state.token = Some("admin".into());
+    let status_path = hk_core::distributed::PEER_STATUS_PATH;
+    let app = hk_web::router::build_router(state.clone());
+    let response = app
+        .oneshot(Request::get(status_path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    state.peer_token = Some("peer-secret".into());
+    std::fs::create_dir(state.home.join(".codex")).unwrap();
+    hk_core::distributed::EnvironmentIdentity::initialize(
+        &state.home.join(".harnesskit"),
+        "Fixture",
+    )
+    .unwrap();
+    let app = hk_web::router::build_router(state);
+    for (path, token) in [
+        (status_path, "admin"),
+        ("/api/environment_overview", "peer-secret"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let status =
+        tokio::task::spawn_blocking(move || hk_core::distributed::query_peer(&url, "peer-secret"))
+            .await
+            .unwrap()
+            .unwrap();
+    server.abort();
+    assert_eq!(status.node_name, "test-node");
+    assert_eq!(status.environment.unwrap().name, "Fixture");
+    assert!(
+        status
+            .roots
+            .iter()
+            .any(|root| root.harness == hk_core::distributed::Harness::Codex)
+    );
+    assert!(status.accepted_revision.is_none() && status.last_sync.is_none());
 }
 
 #[tokio::test]

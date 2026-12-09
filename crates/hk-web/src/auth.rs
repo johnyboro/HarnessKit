@@ -9,14 +9,17 @@ pub async fn require_token(
     request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    let Some(expected) = &state.token else {
-        return Ok(next.run(request).await);
-    };
-
     let path = request.uri().path();
     if !path.starts_with("/api/") {
         return Ok(next.run(request).await);
     }
+    let expected = if path == hk_core::distributed::PEER_STATUS_PATH {
+        state.peer_token.as_ref().ok_or(StatusCode::NOT_FOUND)?
+    } else if let Some(token) = &state.token {
+        token
+    } else {
+        return Ok(next.run(request).await);
+    };
 
     let auth_header = request
         .headers()

@@ -10,6 +10,8 @@ pub struct WebState {
     pub pending_clones: Arc<hk_core::install::PendingClones>,
     /// None means no auth required (localhost-only mode)
     pub token: Option<String>,
+    /// Dedicated bearer credential scoped to the read-only peer API.
+    pub peer_token: Option<String>,
     /// Human-readable name for this node, shown in the web UI so multiple
     /// tabs pointing at different remote hosts are distinguishable. Defaults
     /// to the machine hostname; overridable via `hk serve --name`.

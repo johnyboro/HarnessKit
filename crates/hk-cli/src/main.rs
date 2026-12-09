@@ -126,6 +126,9 @@ enum Commands {
         /// Useful when opening multiple tabs against different remote nodes.
         #[arg(long)]
         name: Option<String>,
+        /// Enable read-only peer status with a separate owner-only token file
+        #[arg(long, conflicts_with = "no_token")]
+        peer_token_file: Option<PathBuf>,
     },
 }
 
@@ -141,6 +144,12 @@ enum EnvironmentCommand {
 
 #[derive(Subcommand)]
 enum LibraryCommand {
+    /// Query an opted-in HarnessKit peer without contacting the Git remote
+    PeerStatus {
+        url: String,
+        #[arg(long)]
+        token_file: PathBuf,
+    },
     /// Print a starter harnesskit.json with the existing local identity, if initialized
     Template,
     /// Connect to a Git branch containing harnesskit.json
@@ -286,15 +295,21 @@ fn main() -> Result<()> {
         token,
         no_token,
         name,
+        peer_token_file,
     } = cli.command
     {
         let effective_token = resolve_serve_token(token, no_token);
+        let peer_token = peer_token_file
+            .as_deref()
+            .map(load_peer_token)
+            .transpose()?;
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(hk_web::serve(hk_web::ServeOptions {
             port,
             host,
             token: effective_token,
+            peer_token,
             name,
         }))?;
         return Ok(());
@@ -326,6 +341,12 @@ fn main() -> Result<()> {
     if let Commands::Library { action } = cli.command {
         let library = hk_core::distributed::Library::new(hk_data_dir());
         let snapshot = match action {
+            LibraryCommand::PeerStatus { url, token_file } => {
+                let token = load_peer_token(&token_file)?;
+                let status = hk_core::distributed::query_peer(&url, &token)?;
+                println!("{}", serde_json::to_string_pretty(&status)?);
+                return Ok(());
+            }
             LibraryCommand::Template => {
                 println!("{}", serde_json::to_string_pretty(&library.template()?)?);
                 return Ok(());
@@ -692,6 +713,21 @@ fn read_token_if_secure(path: &std::path::Path) -> Option<String> {
     let token = std::fs::read_to_string(path).ok()?;
     let token = token.trim().to_string();
     if token.is_empty() { None } else { Some(token) }
+}
+
+fn load_peer_token(path: &Path) -> Result<String> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    anyhow::ensure!(
+        metadata.file_type().is_file() && metadata.len() <= 512,
+        "Peer token must be a regular owner-only file"
+    );
+    let token = read_token_if_secure(path)
+        .ok_or_else(|| anyhow::anyhow!("Could not read the owner-only peer token file"))?;
+    anyhow::ensure!(
+        token.len() >= 32 && token.bytes().all(|byte| byte.is_ascii_graphic()),
+        "Peer token must contain at least 32 non-space ASCII characters"
+    );
+    Ok(token)
 }
 
 /// Write the token with owner-only permissions, creating the data dir first.

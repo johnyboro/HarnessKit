@@ -13,6 +13,7 @@ pub struct ServeOptions {
     pub port: u16,
     pub host: String,
     pub token: Option<String>,
+    pub peer_token: Option<String>,
     /// Optional node label override; falls back to the machine hostname.
     pub name: Option<String>,
 }
@@ -46,6 +47,15 @@ fn reachable_ipv4_addrs() -> Vec<Ipv4Addr> {
 }
 
 pub async fn serve(options: ServeOptions) -> anyhow::Result<()> {
+    if let Some(peer) = &options.peer_token {
+        anyhow::ensure!(
+            options
+                .token
+                .as_ref()
+                .is_some_and(|admin| !admin.is_empty() && admin != peer),
+            "The peer API requires a separate web administration token"
+        );
+    }
     let home = hk_core::home_dir();
     let data_dir = home.join(".harnesskit");
     std::fs::create_dir_all(&data_dir)?;
@@ -58,6 +68,7 @@ pub async fn serve(options: ServeOptions) -> anyhow::Result<()> {
         adapters: Arc::new(adapter::all_adapters()),
         pending_clones: Default::default(),
         token: options.token.clone(),
+        peer_token: options.peer_token.clone(),
         node_name: node_name.clone(),
         home,
     };

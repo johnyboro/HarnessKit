@@ -247,11 +247,13 @@ impl Library {
             }
             profiles.push(profile);
         }
-        Ok(Reconciliation {
+        let report = Reconciliation {
             fetched_revision: snapshot.revision,
             fetch_error,
             profiles,
-        })
+        };
+        self.record_sync(&report)?;
+        Ok(report)
     }
 
     pub fn watch(

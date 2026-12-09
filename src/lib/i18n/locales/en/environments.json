@@ -75,5 +75,16 @@
   "environmentName": "Environment name",
   "connectLibrary": "Connect Git library",
   "libraryRemote": "Git repository URL",
-  "libraryBranch": "Git branch"
+  "libraryBranch": "Git branch",
+  "peerStatus": "Query live peer status",
+  "peerUrl": "Peer HTTPS URL or local tunnel",
+  "peerToken": "Read-only peer token",
+  "queryPeer": "Query peer",
+  "peerMismatch": "This peer did not report the selected environment and library identity.",
+  "peerObserved": "{{name}} reported its status at {{time}}.",
+  "peerLastSync": "Last reported sync: {{time}}",
+  "peerWasOffline": "The last sync could not fetch the Git library.",
+  "peerStaleReport": "The last sync report is for a different Git revision.",
+  "peerProfileCounts": "{{current}} current · {{pending}} pending · {{conflicts}} conflicts · {{errors}} errors",
+  "peerNoSync": "This peer has not reported a completed library sync."
 }

@@ -75,6 +75,14 @@ pub fn build_router(state: WebState) -> Router {
         // Node identity (web mode multi-node distinction)
         .route("/api/server_info", post(handlers::server::server_info))
         .route(
+            hk_core::distributed::PEER_STATUS_PATH,
+            get(handlers::server::peer_status),
+        )
+        .route(
+            "/api/query_peer_status",
+            post(handlers::server::query_peer_status),
+        )
+        .route(
             "/api/environment_overview",
             post(handlers::server::environment_overview),
         )

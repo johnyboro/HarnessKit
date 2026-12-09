@@ -50,6 +50,18 @@ pub async fn environment_overview()
 }
 
 #[tauri::command]
+pub async fn query_peer_status(
+    query: hk_core::distributed::PeerQuery,
+) -> Result<hk_core::distributed::PeerStatus, hk_core::HkError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hk_core::distributed::query_peer(&query.url, &query.token)
+            .map_err(|error| hk_core::HkError::Network(error.to_string()))
+    })
+    .await
+    .map_err(|error| hk_core::HkError::Internal(error.to_string()))?
+}
+
+#[tauri::command]
 pub async fn setup_library(
     setup: hk_core::distributed::LibrarySetup,
 ) -> Result<hk_core::distributed::EnvironmentOverview, hk_core::HkError> {

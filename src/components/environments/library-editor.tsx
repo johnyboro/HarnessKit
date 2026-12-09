@@ -16,6 +16,7 @@ export type Profile = {
 export type LibrarySnapshot = {
   revision: string;
   manifest: {
+    id?: string;
     profiles: Record<string, Profile>;
     environments: Record<
       string,

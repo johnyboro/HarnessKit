@@ -6,6 +6,65 @@ import EnvironmentsPage from "../environments";
 vi.mock("@/lib/transport", () => ({ transport: vi.fn() }));
 
 describe("environment overview", () => {
+  it("only shows actual state after the queried peer reports the selected identity", async () => {
+    vi.mocked(transport)
+      .mockResolvedValueOnce({
+        local: null,
+        roots: [],
+        library: {
+          revision: "initial",
+          manifest: {
+            id: "shared",
+            profiles: {},
+            environments: { remote: { name: "Remote", profiles: [] } },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        environment: { id: "other" },
+        library_id: "shared",
+      })
+      .mockResolvedValueOnce({
+        environment: { id: "remote" },
+        library_id: "shared",
+        node_name: "Remote",
+        observed_at: "2026-12-09T12:00:00Z",
+        roots: [{ harness: "hermes", root: "default", native_profile: "work" }],
+        accepted_revision: "initial",
+        last_sync: null,
+      });
+    render(<EnvironmentsPage />);
+    fireEvent.click(
+      await screen.findByText("Query live peer status", {
+        selector: "summary",
+      }),
+    );
+    fireEvent.change(screen.getByLabelText("Peer HTTPS URL or local tunnel"), {
+      target: { value: "https://peer.example" },
+    });
+    const token = screen.getByLabelText("Read-only peer token");
+    fireEvent.change(token, { target: { value: "peer-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Query peer" }));
+    expect(
+      await screen.findByText(
+        "This peer did not report the selected environment and library identity.",
+      ),
+    ).toBeInTheDocument();
+    expect(token).toHaveValue("");
+    expect(
+      screen.getByText("Remote actual state is unknown."),
+    ).toBeInTheDocument();
+
+    fireEvent.change(token, { target: { value: "peer-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Query peer" }));
+    expect(
+      await screen.findByText("hermes · default / work"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Remote actual state is unknown."),
+    ).not.toBeInTheDocument();
+  });
+
   it("publishes per-document modes separately from the profile mode", async () => {
     const manifest = {
       profiles: {

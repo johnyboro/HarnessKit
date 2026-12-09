@@ -12,6 +12,7 @@ import {
   type LocalBinding,
   LocalSync,
 } from "@/components/environments/local-sync";
+import { PeerStatusPanel } from "@/components/environments/peer-status";
 import { transport } from "@/lib/transport";
 
 type EnvironmentOverview = {
@@ -342,13 +343,17 @@ export default function EnvironmentsPage() {
                         ))}
                       </select>
                     </label>
-                    <p className="text-sm text-muted-foreground">
-                      {t(
-                        selectedId === overview.local?.id
-                          ? "localState"
-                          : "remoteState",
-                      )}
-                    </p>
+                    {selectedId === overview.local?.id ? (
+                      <p className="text-sm text-muted-foreground">
+                        {t("localState")}
+                      </p>
+                    ) : (
+                      <PeerStatusPanel
+                        key={selectedId}
+                        environment={selectedId}
+                        library={library.manifest.id}
+                      />
+                    )}
                     {environment.profiles.length === 0 && (
                       <p>{t("noProfiles")}</p>
                     )}

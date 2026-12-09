@@ -8,6 +8,7 @@ mod inventory;
 mod library;
 mod native_file;
 mod opencode_mcp;
+mod peer;
 mod preferences;
 mod remote_mcp;
 mod skill_deployment;
@@ -20,6 +21,7 @@ pub use library::{
     EnvironmentAssignments, EnvironmentOverview, Library, LibraryDiff, LibraryEdit,
     LibraryEditKind, LibraryHistoryEntry, LibrarySetup, LibrarySnapshot,
 };
+pub use peer::{PeerQuery, PeerStatus, STATUS_PATH as PEER_STATUS_PATH, query_peer};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
 pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference};
 

@@ -5,7 +5,7 @@ use hk_core::HkError;
 use hk_core::distributed::{
     Binding, BindingRequest, DocumentReport, DocumentRequest, EnvironmentAssignments,
     EnvironmentOverview, Library, LibraryDiff, LibraryEdit, LibraryHistoryEntry, LibrarySetup,
-    LibrarySnapshot, Reconciliation,
+    LibrarySnapshot, PeerQuery, PeerStatus, Reconciliation,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,35 @@ pub async fn server_info(State(state): State<WebState>) -> Json<ServerInfo> {
     Json(ServerInfo {
         node_name: state.node_name.clone(),
     })
+}
+
+pub async fn peer_status(
+    State(state): State<WebState>,
+) -> Result<([(header::HeaderName, &'static str); 1], Json<PeerStatus>), ApiError> {
+    let status = blocking(move || {
+        Library::new(state.home.join(".harnesskit"))
+            .peer_status(&state.home, state.node_name)
+            .map_err(|_| HkError::Internal("Peer status is unavailable".into()))
+    })
+    .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], status))
+}
+
+pub async fn query_peer_status(
+    State(state): State<WebState>,
+    Json(query): Json<PeerQuery>,
+) -> Result<([(header::HeaderName, &'static str); 1], Json<PeerStatus>), ApiError> {
+    if state.token.is_none() {
+        return Err(ApiError::forbidden(
+            "Peer queries require web token authentication",
+        ));
+    }
+    let response = blocking(move || {
+        hk_core::distributed::query_peer(&query.url, &query.token)
+            .map_err(|error| HkError::Network(error.to_string()))
+    })
+    .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], response))
 }
 
 pub async fn environment_overview(
