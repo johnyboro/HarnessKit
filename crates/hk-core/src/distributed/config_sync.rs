@@ -203,6 +203,12 @@ fn split(
     extra: &[String],
 ) -> (Option<Value>, Option<Value>) {
     match value {
+        // A launcher whose executable is a machine-specific path (an MCP server
+        // run from a local binary) is meaningless without it, so the whole
+        // definition stays local instead of leaking half of it.
+        Value::Object(map) if !path.is_empty() && map.get("command").is_some_and(value_is_path) => {
+            (None, Some(value.clone()))
+        }
         Value::Object(map) => {
             let mut shared = Map::new();
             let mut local = Map::new();
@@ -695,6 +701,20 @@ mod tests {
         assert!(shared.contains("mcp.example.test"));
         assert!(normalize(Harness::Codex, "config.toml", CODEX, &[]).is_err());
         assert!(normalize(Harness::Codex, "config.toml", &shared, &[]).is_ok());
+    }
+
+    #[test]
+    fn a_server_launched_from_a_local_binary_stays_entirely_local() {
+        let toml = "model = \"x\"\n[mcp_servers.pw]\ncommand = \"/home/u/bin/pw\"\nargs = [\"--headless\"]\n[mcp_servers.docs]\nurl = \"https://m.example/api\"\n";
+        let tree = parse_tree(Format::Toml, toml).unwrap();
+        let (shared, local) = project(&tree, &[]);
+        assert!(shared["mcp_servers"].get("pw").is_none());
+        assert!(local["mcp_servers"]["pw"]["args"].is_array());
+        assert_eq!(
+            shared["mcp_servers"]["docs"]["url"],
+            "https://m.example/api"
+        );
+        assert_eq!(shared["model"], "x");
     }
 
     #[test]
