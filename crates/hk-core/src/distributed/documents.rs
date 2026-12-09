@@ -452,12 +452,28 @@ impl Library {
         );
         let definition = &snapshot.manifest.profiles[&profile];
         let kind = document_kind(definition.harness, relative)?;
-        let policy = definition
+        let shared_policy = definition
             .documents
             .get(relative)
             .context("Document is not tracked by this profile")?
             .or(definition.policy)
             .unwrap_or(snapshot.manifest.default_policy);
+        let local_mode = self
+            .bindings()?
+            .get(&profile)
+            .filter(|binding| binding.library == snapshot.manifest.id)
+            .and_then(|binding| binding.modes.get(relative).copied());
+        let policy = local_mode.unwrap_or(shared_policy);
+        // Only a mode chosen on this machine skips confirmation: a change in the
+        // shared library can never grant itself that.
+        let hands_off = local_mode == Some(SyncPolicy::Automatic);
+        let action = match action {
+            DocumentAction::Reconcile { .. } if hands_off => DocumentAction::Reconcile {
+                trusted_download: true,
+                trusted_publish: true,
+            },
+            other => other,
+        };
         let mut report = DocumentReport {
             status: DocumentStatus::Untracked,
             asset: AssetIdentity {
@@ -660,6 +676,7 @@ impl Library {
             // Enabling or disabling a plugin changes which code the native
             // harness can run, so a standing grant cannot approve the change.
             if kind == AssetKind::Plugin
+                && !hands_off
                 && (report.status == DocumentStatus::ReadyToApply
                     || (report.status == DocumentStatus::LocalChange
                         && trusted_publish
@@ -667,7 +684,7 @@ impl Library {
             {
                 report.status = DocumentStatus::NeedsReview;
             }
-            if kind == AssetKind::Config {
+            if kind == AssetKind::Config && !hands_off {
                 let change = match report.status {
                     DocumentStatus::ReadyToApply => {
                         incoming.as_deref().map(|text| (local.as_deref(), text))
@@ -695,7 +712,7 @@ impl Library {
                 && report.status == DocumentStatus::LocalChange
                 && local.is_some()
                 && policy.publishes_automatically();
-            if kind == AssetKind::CustomAgent {
+            if kind == AssetKind::CustomAgent && !hands_off {
                 let change = match report.status {
                     DocumentStatus::ReadyToApply => {
                         incoming.as_deref().map(|text| (local.as_deref(), text))
@@ -719,6 +736,7 @@ impl Library {
             && matches!(action, DocumentAction::Reconcile { .. })
             && report.status == DocumentStatus::MergeReady
             && match (local.as_deref(), merged.as_deref()) {
+                _ if hands_off => true,
                 (Some(local), Some(merged)) => {
                     !config_sync::changes_sensitive(
                         definition.harness,

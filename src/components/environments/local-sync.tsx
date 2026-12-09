@@ -6,6 +6,7 @@ import { SkillReview } from "./skill-review";
 
 type Selector = LocalRoot["selector"];
 export type LocalBinding = {
+  modes?: Record<string, "untracked" | "subscribe" | "manual" | "automatic">;
   profile: string;
   selector: Selector;
   trusted_documents?: string[];

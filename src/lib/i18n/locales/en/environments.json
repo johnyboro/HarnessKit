@@ -141,6 +141,7 @@
     "thisEnvironmentName": "Name of this machine",
     "connect": "Connect",
     "connecting": "Connecting…",
+    "perMachine": "Sync modes apply to this machine only. Auto sync publishes and applies changes here without asking.",
     "connectedAs": "{{name}} · library revision {{revision}}",
     "syncNow": "Sync now",
     "syncing": "Syncing…",

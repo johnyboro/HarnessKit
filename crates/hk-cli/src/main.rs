@@ -413,6 +413,7 @@ fn main() -> Result<()> {
                             trusted_documents: trust_document.into_iter().collect(),
                             publish_documents: allow_document_publish.into_iter().collect(),
                             trusted_skills: trust_skill.into_iter().collect(),
+                            modes: None,
                         }
                     )?)?
                 );

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const MANIFEST: &str = "harnesskit.json";
@@ -762,8 +763,18 @@ impl Library {
             .truncate(false)
             .write(true)
             .open(self.data_dir.join("library.lock"))?;
-        FileExt::try_lock_exclusive(&file).context("Library is busy")?;
-        Ok(file)
+        // Background sync and UI requests share this lock, so wait for the
+        // current holder instead of failing the caller outright.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match FileExt::try_lock_exclusive(&file) {
+                Ok(()) => return Ok(file),
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => return Err(error).context("Library is busy"),
+            }
+        }
     }
 }
 

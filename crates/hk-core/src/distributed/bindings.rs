@@ -1,5 +1,6 @@
 //! Locally authorized profile destinations and headless reconciliation.
 
+use super::library::SyncPolicy;
 use super::library::TrackedAsset;
 use super::native_file::{read_regular, save_state};
 use super::{
@@ -32,6 +33,11 @@ pub struct Binding {
     pub publish_documents: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub trusted_skills: BTreeSet<SkillReference>,
+    /// This machine's own sync mode per document. It overrides the library's
+    /// default, and choosing Auto sync here is this machine's consent to apply
+    /// and publish that document without asking.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modes: BTreeMap<String, SyncPolicy>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,6 +52,9 @@ pub struct BindingRequest {
     pub publish_documents: BTreeSet<String>,
     #[serde(default)]
     pub trusted_skills: BTreeSet<SkillReference>,
+    /// Omitted keeps the modes already chosen on this machine.
+    #[serde(default)]
+    pub modes: Option<BTreeMap<String, SyncPolicy>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -88,6 +97,7 @@ impl Library {
             trusted_documents,
             publish_documents,
             trusted_skills,
+            modes,
         } = request;
         let _lock = self.lock()?;
         let snapshot = self.status()?;
@@ -153,6 +163,20 @@ impl Library {
                     && trusted_skills.is_empty()),
             "Discover the native root before granting standing trust"
         );
+        let mut bindings = self.bindings()?;
+        let modes = modes.unwrap_or_else(|| {
+            bindings
+                .get(&profile)
+                .filter(|previous| previous.library == snapshot.manifest.id)
+                .map(|previous| previous.modes.clone())
+                .unwrap_or_default()
+        });
+        ensure!(
+            modes
+                .keys()
+                .all(|path| definition.documents.contains_key(path)),
+            "Only documents already tracked by this profile can have a sync mode"
+        );
         let binding = Binding {
             library: snapshot.manifest.id,
             profile,
@@ -162,8 +186,8 @@ impl Library {
             trusted_documents,
             publish_documents,
             trusted_skills,
+            modes,
         };
-        let mut bindings = self.bindings()?;
         ensure!(
             !bindings.values().any(|entry| entry.profile != profile
                 && entry.library == binding.library

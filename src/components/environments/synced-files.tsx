@@ -212,11 +212,13 @@ function FileRow({
   }>();
   const { report } = row;
   const library = overview.library as LibrarySnapshot;
-  const mode = (row.profile.documents?.[row.path] ??
+  const binding = overview.bindings?.[row.profileId];
+  const mode = (report?.policy ??
+    binding?.modes?.[row.path] ??
+    row.profile.documents?.[row.path] ??
     row.profile.policy ??
     library.manifest.default_policy ??
     "manual") as Mode;
-  const binding = overview.bindings?.[row.profileId];
 
   const request = useCallback(
     (kind: string, sha256?: string) =>
@@ -296,40 +298,20 @@ function FileRow({
     });
   }
 
+  // The mode belongs to this machine only; other machines keep their own.
   async function changeMode(next: Mode) {
     await guarded(async () => {
-      await transport("edit_library", {
-        edit: {
-          expected_revision: library.revision,
-          change: {
-            kind: "profile",
-            id: row.profileId,
-            name: row.profile.name,
-            harness: row.profile.harness,
-            policy: row.profile.policy ?? null,
-            documents: Object.keys(row.profile.documents ?? {}),
-            reasoning_effort: Boolean(
-              row.profile.assets?.includes("codex_reasoning_effort"),
-            ),
-            document_policies: { [row.path]: next },
-          },
+      await transport("bind_library_profile", {
+        binding: {
+          profile: row.profileId,
+          root: row.root.root,
+          native_profile: row.root.native_profile,
+          trusted_documents: binding?.trusted_documents ?? [],
+          publish_documents: binding?.publish_documents ?? [],
+          trusted_skills: binding?.trusted_skills ?? [],
+          modes: { ...binding?.modes, [row.path]: next },
         },
       });
-      if (next === "automatic") {
-        // Choosing Auto sync is the explicit grant to publish this file.
-        await transport("bind_library_profile", {
-          binding: {
-            profile: row.profileId,
-            root: row.root.root,
-            native_profile: row.root.native_profile,
-            trusted_documents: binding?.trusted_documents ?? [],
-            publish_documents: Array.from(
-              new Set([...(binding?.publish_documents ?? []), row.path]),
-            ),
-            trusted_skills: binding?.trusted_skills ?? [],
-          },
-        });
-      }
       await refresh();
     });
   }
@@ -690,6 +672,9 @@ export function SyncedFiles() {
               name: local.name,
               revision: library.revision.slice(0, 7),
             })}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {t("synced.perMachine")}
           </p>
         </div>
         <button
