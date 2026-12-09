@@ -246,10 +246,13 @@ function FileRow({
 
   async function review() {
     await guarded(async () => {
-      const [mine, shared] = await Promise.all([
-        request("show_local"),
-        request("show_incoming").catch(() => undefined),
-      ]);
+      // One at a time: the library is locked per request, and a failure here
+      // must be shown rather than reported as "nothing shared".
+      const mine = await request("show_local");
+      const shared =
+        report?.incoming_sha256 || report?.status === "conflict"
+          ? await request("show_incoming")
+          : undefined;
       const merge =
         report?.status === "conflict"
           ? await request("show_merge").catch(() => undefined)
