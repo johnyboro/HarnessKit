@@ -241,6 +241,10 @@ pub enum DocumentAction<'a> {
     Apply(&'a str),
     ApplyMerge(&'a str),
     Publish(&'a str),
+    /// Resolve a conflict by taking the shared version (local file is backed up).
+    UseShared(&'a str),
+    /// Resolve a conflict by making this machine's version the shared one.
+    UseMine(&'a str),
     Reconcile {
         trusted_download: bool,
         trusted_publish: bool,
@@ -274,6 +278,8 @@ enum DocumentRequestAction {
     Apply { sha256: String },
     ApplyMerge { sha256: String },
     Publish { sha256: String },
+    UseShared { sha256: String },
+    UseMine { sha256: String },
 }
 
 #[derive(Debug, Serialize)]
@@ -371,6 +377,34 @@ fn document_status(
 }
 
 impl Library {
+    /// Keep a private copy of a native file before a conflict is resolved in
+    /// favour of the shared version. Backups live in HarnessKit's own data
+    /// directory, owner-only, never in the harness's directory.
+    fn back_up_local(&self, profile: Uuid, relative: &str, path: &Path) -> Result<()> {
+        use std::io::Write;
+        let Some(original) = read_regular(path)? else {
+            return Ok(());
+        };
+        let dir = self.data_dir().join("backups").join(profile.to_string());
+        fs::create_dir_all(&dir)?;
+        let name = format!(
+            "{}.{}.bak",
+            relative.replace('/', "_"),
+            chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
+        );
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(dir.join(name))?
+            .write_all(original.as_bytes())?;
+        Ok(())
+    }
+
     pub fn review_document(&self, request: DocumentRequest) -> Result<DocumentReport> {
         let action = match &request.action {
             DocumentRequestAction::Summary => DocumentAction::Review(DocumentReview::Summary),
@@ -380,6 +414,8 @@ impl Library {
             DocumentRequestAction::Apply { sha256 } => DocumentAction::Apply(sha256),
             DocumentRequestAction::ApplyMerge { sha256 } => DocumentAction::ApplyMerge(sha256),
             DocumentRequestAction::Publish { sha256 } => DocumentAction::Publish(sha256),
+            DocumentRequestAction::UseShared { sha256 } => DocumentAction::UseShared(sha256),
+            DocumentRequestAction::UseMine { sha256 } => DocumentAction::UseMine(sha256),
         };
         self.document(
             request.profile,
@@ -442,7 +478,10 @@ impl Library {
             return Ok(report);
         }
         ensure!(
-            !matches!(action, DocumentAction::Publish(_)) || policy.can_publish(),
+            !matches!(
+                action,
+                DocumentAction::Publish(_) | DocumentAction::UseMine(_)
+            ) || policy.can_publish(),
             "Subscribe policy does not allow publication"
         );
         let repository_path = format!("profiles/{profile}/{relative}");
@@ -712,13 +751,16 @@ impl Library {
                 // content, so Manual sync still needs publication approval.
                 incoming_comparison.context("Missing remote baseline for merge")?
             }
-            DocumentAction::Apply(_) | DocumentAction::Reconcile { .. }
+            DocumentAction::Apply(_)
+            | DocumentAction::UseShared(_)
+            | DocumentAction::Reconcile { .. }
                 if matches!(
                     report.status,
                     DocumentStatus::Current | DocumentStatus::ReadyToApply
-                ) =>
+                ) || (matches!(action, DocumentAction::UseShared(_))
+                    && report.status == DocumentStatus::Conflict) =>
             {
-                if let DocumentAction::Apply(hash) = action {
+                if let DocumentAction::Apply(hash) | DocumentAction::UseShared(hash) = action {
                     ensure!(
                         report.incoming_sha256.as_deref() == Some(hash),
                         "Incoming document changed or does not match the reviewed SHA-256"
@@ -726,6 +768,10 @@ impl Library {
                 }
                 let incoming = incoming.as_deref().context("Missing incoming document")?;
                 validate_document(definition.harness, kind, incoming)?;
+                if report.status == DocumentStatus::Conflict {
+                    self.back_up_local(profile, relative, &path)?;
+                    report.status = DocumentStatus::ReadyToApply;
+                }
                 if report.status == DocumentStatus::ReadyToApply {
                     if let Some(config) = native_config.take() {
                         config.deploy(incoming)?;
@@ -742,14 +788,17 @@ impl Library {
                 incoming_comparison.context("Missing incoming content digest")?
             }
             DocumentAction::Publish(_)
+            | DocumentAction::UseMine(_)
             | DocumentAction::Reconcile {
                 trusted_publish: true,
                 ..
-            } if report.status == DocumentStatus::LocalChange
+            } if (report.status == DocumentStatus::LocalChange
                 && (matches!(action, DocumentAction::Publish(_))
-                    || (policy.publishes_automatically() && local.is_some())) =>
+                    || (policy.publishes_automatically() && local.is_some())))
+                || (matches!(action, DocumentAction::UseMine(_))
+                    && report.status == DocumentStatus::Conflict) =>
             {
-                if let DocumentAction::Publish(hash) = action {
+                if let DocumentAction::Publish(hash) | DocumentAction::UseMine(hash) = action {
                     ensure!(
                         report.local_sha256.as_deref() == Some(hash),
                         "Local document changed or does not match the reviewed SHA-256"

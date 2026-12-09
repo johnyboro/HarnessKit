@@ -163,7 +163,7 @@ async fn unauthenticated_web_mode_cannot_publish_environment_assignments() {
     let response = hk_web::router::build_router(state).oneshot(
         Request::post("/api/update_environment_assignments")
             .header("content-type", "application/json")
-            .body(Body::from(r#"{"expected_revision":"fixture","environment":"00000000-0000-0000-0000-000000000001","profiles":[],"skill_groups":[]}"#))
+            .body(Body::from(r#"{"change":{"expected_revision":"fixture","environment":"00000000-0000-0000-0000-000000000001","profiles":[],"skill_groups":[]}}"#))
             .unwrap(),
     ).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -176,7 +176,7 @@ async fn unauthenticated_web_mode_cannot_read_native_document_content() {
     let response = hk_web::router::build_router(state).oneshot(
         Request::post("/api/review_library_document")
             .header("content-type", "application/json")
-            .body(Body::from(r#"{"profile":"00000000-0000-0000-0000-000000000001","path":"SOUL.md","root":"default","action":{"kind":"show_local"}}"#))
+            .body(Body::from(r#"{"request":{"profile":"00000000-0000-0000-0000-000000000001","path":"SOUL.md","root":"default","action":{"kind":"show_local"}}}"#))
             .unwrap(),
     ).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -669,4 +669,48 @@ async fn one_node_can_browse_another_without_exposing_its_token() {
     )
     .await;
     assert!(!listed.contains("remote-secret"));
+}
+
+#[tokio::test]
+async fn library_commands_accept_the_same_wrapped_bodies_as_the_desktop_app() {
+    let (mut state, _tmp) = test_state();
+    state.token = Some("admin".into());
+    let app = hk_web::router::build_router(state);
+    for (path, body) in [
+        (
+            "/api/review_library_document",
+            r#"{"request":{"profile":"00000000-0000-0000-0000-000000000001","path":"SOUL.md","root":"default","action":{"kind":"show_local"}}}"#,
+        ),
+        (
+            "/api/bind_library_profile",
+            r#"{"binding":{"profile":"00000000-0000-0000-0000-000000000001","root":"default","native_profile":null}}"#,
+        ),
+        (
+            "/api/edit_library",
+            r#"{"edit":{"expected_revision":"x","change":{"kind":"enroll_local"}}}"#,
+        ),
+        (
+            "/api/setup_library",
+            r#"{"setup":{"kind":"initialize","name":"Box"}}"#,
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(path)
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer admin")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        // The body must parse; any failure must come from the library, not
+        // from a mismatch with what the frontend sends.
+        assert_ne!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{path} rejected the wrapped body"
+        );
+    }
 }

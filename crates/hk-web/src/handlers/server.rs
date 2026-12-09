@@ -12,6 +12,55 @@ use serde::{Deserialize, Serialize};
 use crate::router::{ApiError, blocking};
 use crate::state::WebState;
 
+/// Wrapped under the desktop command's parameter name so the web and
+/// desktop transports send identical bodies.
+#[derive(Deserialize)]
+pub struct QueryPeerBody {
+    query: PeerQuery,
+}
+
+/// Wrapped under the desktop command's parameter name so the web and
+/// desktop transports send identical bodies.
+#[derive(Deserialize)]
+pub struct ReviewSkillsBody {
+    request: SkillReviewRequest,
+}
+
+/// Wrapped under the desktop command's parameter name so the web and
+/// desktop transports send identical bodies.
+#[derive(Deserialize)]
+pub struct SetupBody {
+    setup: LibrarySetup,
+}
+
+/// Wrapped under the desktop command's parameter name so the web and
+/// desktop transports send identical bodies.
+#[derive(Deserialize)]
+pub struct AssignmentsBody {
+    change: EnvironmentAssignments,
+}
+
+/// Wrapped under the desktop command's parameter name so the web and
+/// desktop transports send identical bodies.
+#[derive(Deserialize)]
+pub struct EditBody {
+    edit: LibraryEdit,
+}
+
+/// Wrapped under the desktop command's parameter name so the web and
+/// desktop transports send identical bodies.
+#[derive(Deserialize)]
+pub struct BindBody {
+    binding: BindingRequest,
+}
+
+/// Wrapped under the desktop command's parameter name so the web and
+/// desktop transports send identical bodies.
+#[derive(Deserialize)]
+pub struct ReviewDocumentBody {
+    request: DocumentRequest,
+}
+
 /// Identity of the node serving this UI. Lets the frontend distinguish multiple
 /// browser tabs that each point at a different remote `hk serve` instance.
 #[derive(Serialize)]
@@ -39,7 +88,7 @@ pub async fn peer_status(
 
 pub async fn query_peer_status(
     State(state): State<WebState>,
-    Json(query): Json<PeerQuery>,
+    Json(QueryPeerBody { query }): Json<QueryPeerBody>,
 ) -> Result<([(header::HeaderName, &'static str); 1], Json<PeerStatus>), ApiError> {
     if state.token.is_none() {
         return Err(ApiError::forbidden(
@@ -56,7 +105,7 @@ pub async fn query_peer_status(
 
 pub async fn review_library_skills(
     State(state): State<WebState>,
-    Json(request): Json<SkillReviewRequest>,
+    Json(ReviewSkillsBody { request }): Json<ReviewSkillsBody>,
 ) -> Result<
     (
         [(header::HeaderName, &'static str); 1],
@@ -91,7 +140,7 @@ pub async fn environment_overview(
 
 pub async fn setup_library(
     State(state): State<WebState>,
-    Json(setup): Json<LibrarySetup>,
+    Json(SetupBody { setup }): Json<SetupBody>,
 ) -> Result<Json<EnvironmentOverview>, ApiError> {
     if state.token.is_none() {
         return Err(ApiError::forbidden(
@@ -108,7 +157,7 @@ pub async fn setup_library(
 
 pub async fn update_environment_assignments(
     State(state): State<WebState>,
-    Json(change): Json<EnvironmentAssignments>,
+    Json(AssignmentsBody { change }): Json<AssignmentsBody>,
 ) -> Result<Json<LibrarySnapshot>, ApiError> {
     if state.token.is_none() {
         return Err(ApiError::forbidden(
@@ -120,7 +169,7 @@ pub async fn update_environment_assignments(
 
 pub async fn edit_library(
     State(state): State<WebState>,
-    Json(edit): Json<LibraryEdit>,
+    Json(EditBody { edit }): Json<EditBody>,
 ) -> Result<Json<LibrarySnapshot>, ApiError> {
     if state.token.is_none() {
         return Err(ApiError::forbidden(
@@ -132,7 +181,7 @@ pub async fn edit_library(
 
 pub async fn bind_library_profile(
     State(state): State<WebState>,
-    Json(binding): Json<BindingRequest>,
+    Json(BindBody { binding }): Json<BindBody>,
 ) -> Result<Json<Binding>, ApiError> {
     if state.token.is_none() {
         return Err(ApiError::forbidden(
@@ -163,7 +212,7 @@ pub async fn sync_library(State(state): State<WebState>) -> Result<Json<Reconcil
 
 pub async fn review_library_document(
     State(state): State<WebState>,
-    Json(request): Json<DocumentRequest>,
+    Json(ReviewDocumentBody { request }): Json<ReviewDocumentBody>,
 ) -> Result<
     (
         [(header::HeaderName, &'static str); 1],

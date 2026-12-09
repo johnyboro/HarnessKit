@@ -8,6 +8,7 @@ import {
   type EnvironmentResult,
   isMergeable,
   mergeResults,
+  splitId,
 } from "./all-environments";
 import {
   ALL_TARGET,
@@ -50,11 +51,68 @@ export async function transport<T>(
   return httpInvoke<T>(command, args, target);
 }
 
+/** Settings keyed by name rather than id: set them everywhere. */
+const FAN_OUT_COMMANDS = new Set(["set_agent_enabled"]);
+
+/** Split id arguments by owning environment. Null when the args carry none. */
+function routeByIds(
+  args?: Record<string, unknown>,
+): Map<string, Record<string, unknown>> | null {
+  if (!args) return null;
+  const routed = new Map<string, Record<string, unknown>>();
+  const single = splitId(args.id) ?? splitId(args.cliId);
+  if (single) {
+    const key = "id" in args ? "id" : "cliId";
+    routed.set(single.environment, { ...args, [key]: single.id });
+    return routed;
+  }
+  if (Array.isArray(args.ids) && args.ids.length > 0) {
+    for (const raw of args.ids) {
+      const parts = splitId(raw);
+      if (!parts) return null;
+      const entry = routed.get(parts.environment) ?? { ...args, ids: [] };
+      (entry.ids as string[]).push(parts.id);
+      routed.set(parts.environment, entry);
+    }
+    return routed;
+  }
+  return null;
+}
+
 /** Run a command on every registered environment (and this one) and merge. */
 async function allEnvironments<T>(
   command: string,
   args?: Record<string, unknown>,
 ): Promise<T> {
+  const routed = routeByIds(args);
+  if (routed) {
+    // Item-level commands go to whichever environment owns each row.
+    const settled = await Promise.allSettled(
+      Array.from(routed, ([environment, routedArgs]) =>
+        httpInvoke<T>(
+          command,
+          routedArgs,
+          environment === "local" ? undefined : environment,
+        ),
+      ),
+    );
+    const failed = settled.find((r) => r.status === "rejected");
+    if (failed && failed.status === "rejected") throw failed.reason;
+    const first = settled[0];
+    return (first?.status === "fulfilled" ? first.value : undefined) as T;
+  }
+  if (FAN_OUT_COMMANDS.has(command)) {
+    // A setting given a value applies to every environment.
+    const nodes = await httpInvoke<{ id: string }[]>("list_nodes", {});
+    const settled = await Promise.allSettled([
+      httpInvoke<T>(command, args),
+      ...nodes.map((n) => httpInvoke<T>(command, args, n.id)),
+    ]);
+    const failed = settled.find((r) => r.status === "rejected");
+    if (failed && failed.status === "rejected") throw failed.reason;
+    const first = settled[0];
+    return (first?.status === "fulfilled" ? first.value : undefined) as T;
+  }
   if (command === "scan_and_sync") {
     // A rescan only refreshes each machine's own inventory, so it is safe on
     // all of them. The local result is returned to the page.

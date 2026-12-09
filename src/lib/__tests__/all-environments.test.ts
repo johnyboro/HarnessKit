@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMergeable, mergeResults } from "../all-environments";
+import { isMergeable, mergeResults, splitId } from "../all-environments";
 import type { Extension } from "../types";
 
 function ext(over: Partial<Extension>): Extension {
@@ -33,7 +33,8 @@ describe("merging All environments", () => {
       { id: "b", name: "box-b", value: [ext({ id: "y9", enabled: false })] },
       { id: "c", name: "box-c", value: [] },
     ]) as Extension[];
-    expect(merged).toHaveLength(1);
+    // Every environment's own row is kept, with an id that routes back to it.
+    expect(merged.map((m) => m.id)).toEqual(["a~x1", "b~y9"]);
     expect(merged[0].environments).toEqual([
       { id: "a", name: "box-a", present: true, enabled: true },
       { id: "b", name: "box-b", present: true, enabled: false },
@@ -41,22 +42,35 @@ describe("merging All environments", () => {
     ]);
   });
 
-  it("keeps same-named items from different projects separate and unions agents", () => {
+  it("keeps same-named items from different projects apart", () => {
     const merged = mergeResults("list_extensions", [
-      { id: "a", name: "a", value: [ext({ agents: ["codex"] })] },
+      { id: "a", name: "a", value: [ext({ id: "1" })] },
       {
         id: "b",
         name: "b",
         value: [
-          ext({ agents: ["opencode"] }),
-          ext({ scope: { type: "project", name: "p", path: "/p" } }),
+          ext({ id: "2" }),
+          ext({
+            id: "3",
+            scope: { type: "project", name: "p", path: "/p" },
+          }),
         ],
       },
     ]) as Extension[];
-    expect(merged).toHaveLength(2);
+    const project = merged.find((m) => m.scope.type === "project");
+    expect(project?.environments?.map((e) => e.present)).toEqual([false, true]);
     expect(
-      merged.find((m) => m.scope.type === "global")?.agents.sort(),
-    ).toEqual(["codex", "opencode"]);
+      merged.find((m) => m.id === "a~1")?.environments?.map((e) => e.present),
+    ).toEqual([true, true]);
+  });
+
+  it("splits composite ids back into environment and original id", () => {
+    expect(splitId("env-1~abc~def")).toEqual({
+      environment: "env-1",
+      id: "abc~def",
+    });
+    expect(splitId("plain")).toBeNull();
+    expect(splitId(undefined)).toBeNull();
   });
 
   it("skips unreachable environments instead of failing the view", () => {

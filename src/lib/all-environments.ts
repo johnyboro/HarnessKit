@@ -30,55 +30,69 @@ function scopeKey(e: Extension): string {
   return e.scope.type === "global" ? "global" : e.scope.path;
 }
 
+/** Ids from different environments can collide, so merged rows carry
+ *  `<environment>~<original id>` and writes are routed back by that prefix. */
+const ID_SEPARATOR = "~";
+
+export function composeId(environment: string, id: string): string {
+  return `${environment}${ID_SEPARATOR}${id}`;
+}
+
+export function splitId(
+  id: unknown,
+): { environment: string; id: string } | null {
+  if (typeof id !== "string") return null;
+  const at = id.indexOf(ID_SEPARATOR);
+  if (at <= 0) return null;
+  return { environment: id.slice(0, at), id: id.slice(at + 1) };
+}
+
 function mergeExtensions(
   results: EnvironmentResult<Extension[]>[],
 ): Extension[] {
   const reachable = results.filter((r) => r.value);
-  const merged = new Map<string, Extension>();
+  // Presence per logical extension (kind, name, scope) on each environment.
   const presence = new Map<string, Map<string, EnvironmentPresence>>();
   for (const result of reachable) {
     for (const ext of result.value ?? []) {
       const key = `${ext.kind}\u0000${ext.name}\u0000${scopeKey(ext)}`;
-      const base = merged.get(key);
-      if (!base) {
-        merged.set(key, { ...ext, agents: [...ext.agents] });
-      } else {
-        base.agents = Array.from(new Set([...base.agents, ...ext.agents]));
-        base.enabled = base.enabled || ext.enabled;
-        if (ext.trust_score != null)
-          base.trust_score =
-            base.trust_score == null
-              ? ext.trust_score
-              : Math.min(base.trust_score, ext.trust_score);
-      }
       const per = presence.get(key) ?? new Map();
       const previous = per.get(result.id);
       per.set(result.id, {
         id: result.id,
         name: result.name,
         present: true,
-        // Several rows can share a key on one node (e.g. per agent): it is
+        // Several rows can share a key on one node (one per agent): it is
         // enabled there if any of them is.
         enabled: Boolean(previous?.enabled) || ext.enabled,
       });
       presence.set(key, per);
     }
   }
-  return Array.from(merged, ([key, ext]) => {
-    const per = presence.get(key) ?? new Map();
-    return {
-      ...ext,
-      environments: reachable.map(
-        (r) =>
-          per.get(r.id) ?? {
-            id: r.id,
-            name: r.name,
-            present: false,
-            enabled: false,
-          },
-      ),
-    };
-  });
+  // Every row is kept (with a routable id) so a change made here reaches each
+  // environment's own copy.
+  return reachable.flatMap((result) =>
+    (result.value ?? []).map((ext) => {
+      const key = `${ext.kind}\u0000${ext.name}\u0000${scopeKey(ext)}`;
+      const per = presence.get(key) ?? new Map();
+      return {
+        ...ext,
+        id: composeId(result.id, ext.id),
+        cli_parent_id: ext.cli_parent_id
+          ? composeId(result.id, ext.cli_parent_id)
+          : null,
+        environments: reachable.map(
+          (r) =>
+            per.get(r.id) ?? {
+              id: r.id,
+              name: r.name,
+              present: false,
+              enabled: false,
+            },
+        ),
+      };
+    }),
+  );
 }
 
 function mergeAgents(results: EnvironmentResult<AgentInfo[]>[]): AgentInfo[] {

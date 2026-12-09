@@ -18,6 +18,7 @@ import {
   type RegisteredRoot,
   RootRegistry,
 } from "@/components/environments/root-registry";
+import { SyncedFiles } from "@/components/environments/synced-files";
 import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
 import { transport } from "@/lib/transport";
 
@@ -263,7 +264,6 @@ export function SharedLibrary() {
     <div className="space-y-4">
       <header className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold">{t("library.title")}</h2>
           <p className="text-sm text-muted-foreground">
             {t("library.description")}
           </p>
@@ -464,7 +464,17 @@ export default function EnvironmentsPage() {
       {all ? (
         <p className="text-sm text-muted-foreground">{t("library.pickOne")}</p>
       ) : (
-        <SharedLibrary />
+        <>
+          <SyncedFiles />
+          <details className="rounded-xl border border-border p-4">
+            <summary className="cursor-pointer text-sm font-medium">
+              {t("library.title")}
+            </summary>
+            <div className="mt-4">
+              <SharedLibrary />
+            </div>
+          </details>
+        </>
       )}
     </div>
   );

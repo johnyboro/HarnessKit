@@ -129,8 +129,60 @@
     "empty": "No other environments yet. Add one to switch between machines and compare them."
   },
   "library": {
-    "title": "Shared library",
-    "description": "Optional Git repository that keeps chosen settings identical across environments, with history and offline catch-up.",
+    "title": "Advanced",
+    "description": "Profiles, skill groups, assignments, history and trust. Most people never need this.",
     "pickOne": "Select a single environment to manage its shared library."
+  },
+  "synced": {
+    "title": "Synced files",
+    "connectHelp": "Keep chosen settings identical across your machines with a private Git repository. HarnessKit reads and writes only the files you choose.",
+    "remote": "Git repository",
+    "branch": "Branch",
+    "thisEnvironmentName": "Name of this machine",
+    "connect": "Connect",
+    "connecting": "Connecting…",
+    "connectedAs": "{{name}} · library revision {{revision}}",
+    "syncNow": "Sync now",
+    "syncing": "Syncing…",
+    "offline": "The repository could not be reached. Showing the last known state; changes will sync when it is back.",
+    "empty": "Nothing is synced yet. Choose a file below to start.",
+    "trackTitle": "Files you can sync",
+    "trackHelp": "Credentials and machine-specific paths stay on this machine. Only the rest of each file is shared.",
+    "track": "Sync this file",
+    "tracking": "Adding…",
+    "review": "Review",
+    "hide": "Hide",
+    "mine": "This machine",
+    "shared": "Shared library",
+    "nothingShared": "Not in the library yet.",
+    "merged": "Merged result",
+    "publish": "Share my version",
+    "apply": "Use shared version",
+    "alwaysTrust": "Always trust this file",
+    "applyMerge": "Use merged result",
+    "error": "Error",
+    "modeFor": "Sync mode for {{path}}",
+    "mode": {
+      "untracked": "Don't sync",
+      "subscribe": "Receive only",
+      "manual": "Share on approval",
+      "automatic": "Auto sync"
+    },
+    "status": {
+      "inSync": "In sync",
+      "localChange": "Changed here",
+      "updateAvailable": "Update available",
+      "needsApproval": "Needs approval",
+      "mergeReady": "Merge ready",
+      "conflict": "Conflict",
+      "missingFile": "File missing",
+      "missingRoot": "Folder missing",
+      "withdrawn": "Removed",
+      "notSynced": "Not synced",
+      "unknown": "Checking…"
+    },
+    "useShared": "Use shared version",
+    "useMine": "Share my version",
+    "conflictHelp": "Both this machine and the library changed this file. Using the shared version first saves a private backup of this machine's file; sharing yours replaces the library copy for every machine."
   }
 }

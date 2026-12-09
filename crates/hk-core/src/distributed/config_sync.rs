@@ -240,10 +240,26 @@ fn split(
     }
 }
 
+/// Empty tables carry no shared information, and are often just what remains
+/// once local-only values are moved out, so they are never part of a projection.
+fn prune_empty(value: Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter_map(|(key, child)| {
+                    let child = prune_empty(child);
+                    (!child.as_object().is_some_and(Map::is_empty)).then_some((key, child))
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 fn project(tree: &Value, extra: &[String]) -> (Value, Value) {
     let (shared, local) = split(tree, &mut Vec::new(), extra);
     (
-        shared.unwrap_or_else(|| Value::Object(Map::new())),
+        prune_empty(shared.unwrap_or_else(|| Value::Object(Map::new()))),
         local.unwrap_or_else(|| Value::Object(Map::new())),
     )
 }
@@ -715,6 +731,17 @@ mod tests {
             "https://m.example/api"
         );
         assert_eq!(shared["model"], "x");
+    }
+
+    #[test]
+    fn a_table_emptied_by_local_only_values_is_not_shared() {
+        let tree = parse_tree(
+            Format::Toml,
+            "model = \"x\"\n[mcp_servers.pw]\ncommand = \"/home/u/bin/pw\"\n",
+        )
+        .unwrap();
+        let (shared, _) = project(&tree, &[]);
+        assert!(shared.get("mcp_servers").is_none());
     }
 
     #[test]

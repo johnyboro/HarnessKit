@@ -223,45 +223,29 @@ export function ExtensionTable({
         header: () => t("table.headers.status"),
         cell: (info) => {
           const ext = info.row.original;
-          if (ext.environments) {
-            const on = ext.environments.filter((env) => env.enabled);
-            const total = ext.environments.length;
-            const state =
-              on.length === total ? "all" : on.length === 0 ? "none" : "mixed";
-            return (
-              <span
-                title={
-                  on.length
-                    ? te("envTooltipOn", {
-                        names: on.map((env) => env.name).join(", "),
-                      })
-                    : undefined
-                }
-                className={
-                  state === "all"
-                    ? "rounded-full px-2.5 py-0.5 text-xs font-medium bg-primary/15 text-primary"
-                    : state === "mixed"
-                      ? "rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-500/15 text-amber-700 dark:text-amber-400"
-                      : "rounded-full px-2.5 py-0.5 text-xs font-medium bg-muted text-muted-foreground"
-                }
-              >
-                {state === "all"
-                  ? t("table.enabled")
-                  : state === "none"
-                    ? t("table.disabled")
-                    : `${te("mixed")} · ${te("onCount", { on: on.length, total })}`}
-              </span>
-            );
-          }
+          // All environments: the row is "on" only where it exists, and
+          // clicking it gives the same value to every environment.
+          const present = ext.environments?.filter((env) => env.present);
+          const on = ext.environments?.filter((env) => env.enabled) ?? [];
+          const total = ext.environments?.length ?? 0;
+          const everywhere = present
+            ? present.length > 0 && present.every((env) => env.enabled)
+            : ext.enabled;
+          const mixed =
+            Boolean(ext.environments) &&
+            on.length > 0 &&
+            (!everywhere || (present?.length ?? 0) < total);
+          const nextEnabled = ext.environments ? !everywhere : !ext.enabled;
           return (
             <button
               onClick={async (e) => {
                 e.stopPropagation();
                 const toastName = extensionDisplayName(ext.kind, ext.name);
-                const action = ext.enabled
-                  ? t("table.disabled")
-                  : t("table.enabled");
-                const ok = await toggle(ext.groupKey, !ext.enabled);
+                const action = nextEnabled
+                  ? t("table.enabled")
+                  : t("table.disabled");
+                const ok = await toggle(ext.groupKey, nextEnabled);
+                if (ext.environments) void useExtensionStore.getState().fetch();
                 if (ok) {
                   toast.success(
                     t("table.toggleSuccess", { name: toastName, action }),
@@ -273,13 +257,26 @@ export function ExtensionTable({
                 }
               }}
               aria-label={t("table.toggle", { name: rowLabel(ext) })}
+              title={
+                on.length
+                  ? te("envTooltipOn", {
+                      names: on.map((env) => env.name).join(", "),
+                    })
+                  : undefined
+              }
               className={
-                ext.enabled
-                  ? "cursor-pointer rounded-full px-2.5 py-0.5 text-xs font-medium bg-primary/15 text-primary hover:bg-primary/20 transition-colors"
-                  : "cursor-pointer rounded-full px-2.5 py-0.5 text-xs font-medium bg-muted text-muted-foreground hover:bg-muted/80 transition-colors"
+                mixed
+                  ? "cursor-pointer rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-500/15 text-amber-700 dark:text-amber-400 hover:bg-amber-500/25 transition-colors"
+                  : everywhere
+                    ? "cursor-pointer rounded-full px-2.5 py-0.5 text-xs font-medium bg-primary/15 text-primary hover:bg-primary/20 transition-colors"
+                    : "cursor-pointer rounded-full px-2.5 py-0.5 text-xs font-medium bg-muted text-muted-foreground hover:bg-muted/80 transition-colors"
               }
             >
-              {ext.enabled ? t("table.enabled") : t("table.disabled")}
+              {mixed
+                ? `${te("mixed")} · ${te("onCount", { on: on.length, total })}`
+                : everywhere
+                  ? t("table.enabled")
+                  : t("table.disabled")}
             </button>
           );
         },

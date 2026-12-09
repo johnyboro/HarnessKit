@@ -422,6 +422,10 @@ export default function OverviewPage() {
     return relevant[dayIndex % relevant.length];
   }, [tips, agents]);
 
+  // The header counts agents that are actually installed on the environment
+  // being viewed, not every agent HarnessKit knows how to manage.
+  const detectedAgentCount = enabledAgents.filter((a) => a.detected).length;
+
   if (!stats) {
     return <OverviewSkeleton />;
   }
@@ -434,12 +438,12 @@ export default function OverviewPage() {
       {/* Header — editorial greeting with inline stats                     */}
       {/* ----------------------------------------------------------------- */}
       <header className="space-y-2">
-        {enabledAgents.length > 0 || stats.total_extensions > 0 ? (
+        {detectedAgentCount > 0 || stats.total_extensions > 0 ? (
           <div className="terminal-status select-none">
             <h2
               className="terminal-status__line"
               aria-label={t("terminal.ariaLabel", {
-                agents: enabledAgents.length,
+                agents: detectedAgentCount,
                 extensions: stats.total_extensions,
               })}
             >
@@ -454,10 +458,10 @@ export default function OverviewPage() {
               <span className="terminal-status__output">
                 <span className="terminal-status__metric">
                   <span className="terminal-status__count tabular-nums">
-                    {formatTerminalCount(enabledAgents.length)}
+                    {formatTerminalCount(detectedAgentCount)}
                   </span>
                   <span className="terminal-status__label">
-                    {t("terminal.agentLabel", { count: enabledAgents.length })}
+                    {t("terminal.agentLabel", { count: detectedAgentCount })}
                   </span>
                 </span>
                 <span className="terminal-status__separator" aria-hidden="true">

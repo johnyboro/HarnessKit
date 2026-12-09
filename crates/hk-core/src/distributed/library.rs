@@ -730,7 +730,20 @@ impl Library {
             &format!("100644,{blob},{path}"),
         ])?;
         let tree = run(&["write-tree"])?;
-        let commit = run(&["commit-tree", &tree, "-p", parent, "-m", message])
+        // Containers and fresh servers often have no Git identity. Library
+        // commits then use a neutral one rather than refusing to publish.
+        let configured = |key: &str| run(&["config", "--get", key]).is_ok_and(|v| !v.is_empty());
+        let mut commit_args = Vec::new();
+        if !(configured("user.name") && configured("user.email")) {
+            commit_args.extend([
+                "-c",
+                "user.name=HarnessKit",
+                "-c",
+                "user.email=harnesskit@localhost",
+            ]);
+        }
+        commit_args.extend(["commit-tree", &tree, "-p", parent, "-m", message]);
+        let commit = run(&commit_args)
             .context("Could not create library commit; check your Git author configuration")?;
         let hooks = format!("core.hooksPath={}/disabled-hooks", self.data_dir.display());
         // The commit is a direct child of parent. The explicit lease also
