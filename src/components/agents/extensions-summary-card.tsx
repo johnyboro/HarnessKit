@@ -7,11 +7,15 @@ export function ExtensionsSummaryCard({
   counts,
   agentName,
   activeScope,
+  list,
 }: {
   counts: ExtensionCounts;
   agentName: string;
   /** Forwarded so the link to /extensions can pre-apply the same scope filter. */
   activeScope?: string | null;
+  /** Show them here instead of linking to the Extensions page, for those it
+   *  does not list. */
+  list?: { label: string; open: boolean; toggle: () => void };
 }) {
   const { t } = useTranslation("agents");
   const navigate = useNavigate();
@@ -38,7 +42,8 @@ export function ExtensionsSummaryCard({
         </span>
       </div>
       <button
-        onClick={() => navigate(buildHref())}
+        onClick={list ? list.toggle : () => navigate(buildHref())}
+        aria-expanded={list?.open}
         className="w-full rounded-lg border border-border p-3.5 flex items-center justify-between transition-colors hover:bg-accent/30"
       >
         <div className="flex gap-4 text-[13px]">
@@ -78,7 +83,8 @@ export function ExtensionsSummaryCard({
           )}
         </div>
         <span className="flex items-center gap-1 text-[12px] font-medium text-primary">
-          {t("summary.viewInExtensions")} <ArrowRight size={14} />
+          {list ? list.label : t("summary.viewInExtensions")}{" "}
+          <ArrowRight size={14} className={list?.open ? "rotate-90" : ""} />
         </span>
       </button>
     </div>

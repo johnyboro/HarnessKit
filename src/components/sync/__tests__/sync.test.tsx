@@ -1,12 +1,18 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SetupPanel } from "@/components/agents/setup-panel";
+import { ProfileDetail, SetupPanel } from "@/components/agents/setup-panel";
 import { isUntouchedBuiltin, type SyncReport } from "@/lib/sync";
 import { useSyncStore } from "@/stores/sync-store";
 
 const transport = vi.fn();
 vi.mock("@/lib/transport", () => ({
   transport: (...args: unknown[]) => transport(...args),
+}));
+
+// The page's side rail watches scrolling, which this test DOM cannot do.
+vi.mock("@/components/agents/section-anchor-rail", () => ({
+  SectionAnchorRail: () => null,
 }));
 
 const report: SyncReport = {
@@ -82,12 +88,14 @@ const report: SyncReport = {
     },
   ],
   peers: [],
+  builtin_plugins: ["plugin/hermes/google"],
+  profile_extensions: [],
 };
 
-const pick = (control: string, option: string) => {
-  fireEvent.click(screen.getByRole("combobox", { name: control }));
-  fireEvent.click(screen.getByRole("option", { name: option }));
-};
+const pick = (control: string, value: string) =>
+  fireEvent.change(screen.getByRole("combobox", { name: control }), {
+    target: { value },
+  });
 
 const sent = () => transport.mock.calls.map((call) => call[1].request);
 
@@ -100,9 +108,11 @@ describe("sharing a setup and its agents", () => {
   it("shares one agent with selected machines", async () => {
     render(<SetupPanel setupId="opencode" />);
     fireEvent.click(screen.getByRole("button", { name: /review/ }));
-    pick("Share agents/review.md with", "Selected machines");
+    pick("Share agents/review.md with", "selected");
+    // The menu opens with what has it now: untick Desk, then close it.
+    fireEvent.click(screen.getByRole("option", { name: "Desk" }));
     expect(transport).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText("MiniPC"));
+    fireEvent.mouseDown(document.body);
     await waitFor(() =>
       expect(sent()).toContainEqual({
         kind: "share_file",
@@ -117,7 +127,7 @@ describe("sharing a setup and its agents", () => {
   it("blocks a skill for one agent", async () => {
     render(<SetupPanel setupId="opencode" />);
     fireEvent.click(screen.getByRole("button", { name: /review/ }));
-    pick("Access to deploy", "Block");
+    pick("Access to deploy", "deny");
     await waitFor(() =>
       expect(sent()).toContainEqual({
         kind: "set_access",
@@ -133,7 +143,7 @@ describe("sharing a setup and its agents", () => {
   it("asks before it stops sharing a setup", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<SetupPanel setupId="opencode" />);
-    pick("Share OpenCode with", "This machine only");
+    pick("Share OpenCode with", "local");
     expect(confirm).toHaveBeenCalled();
     expect(transport).not.toHaveBeenCalled();
     confirm.mockRestore();
@@ -147,11 +157,11 @@ describe("sharing a setup and its agents", () => {
       }),
     );
     render(<SetupPanel setupId="opencode" />);
-    pick("Sync mode for OpenCode", "Auto");
+    pick("Sync mode for OpenCode", "automatic");
     const mode = screen.getByRole("combobox", {
       name: "Sync mode for OpenCode",
     });
-    expect(mode).toHaveTextContent("Auto");
+    expect(mode).toHaveValue("automatic");
     expect(mode).toBeDisabled();
     expect(screen.getByText("Saving…")).toBeInTheDocument();
     expect(
@@ -162,8 +172,57 @@ describe("sharing a setup and its agents", () => {
     await waitFor(() => expect(mode).toBeEnabled());
   });
 
+  it("switches off a built-in skill of a profile", async () => {
+    useSyncStore.setState({
+      showBuiltin: false,
+      report: {
+        ...report,
+        setups: [
+          {
+            id: "hermes@research",
+            harness: "hermes",
+            profile: "research",
+            present: true,
+            share: { kind: "local" },
+            mode: "manual",
+          },
+        ],
+        profile_extensions: [
+          {
+            setup: "hermes@research",
+            kind: "skill",
+            name: "arxiv",
+            enabled: true,
+            builtin: true,
+          },
+        ],
+      },
+    });
+    render(
+      <MemoryRouter>
+        <ProfileDetail setupId="hermes@research" />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Show list/ }));
+    expect(screen.queryByText("arxiv")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show built-in" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch arxiv on or off" }),
+    );
+    await waitFor(() =>
+      expect(sent()).toContainEqual({
+        kind: "set_profile_extension",
+        setup: "hermes@research",
+        target: "skill",
+        name: "arxiv",
+        enabled: false,
+      }),
+    );
+  });
+
   it("treats only untouched bundled skills as built in", () => {
     expect(isUntouchedBuiltin(report, ["skill/hermes/notes"])).toBe(true);
+    expect(isUntouchedBuiltin(report, ["plugin/hermes/google"])).toBe(true);
     expect(isUntouchedBuiltin(report, ["skill/opencode/deploy"])).toBe(false);
   });
 });

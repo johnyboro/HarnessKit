@@ -2,6 +2,7 @@ import { FileSearch, FolderPlus, FolderSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useScope } from "@/hooks/use-scope";
+import { splitId } from "@/lib/all-environments";
 import { openDirectoryPicker, openFilePicker } from "@/lib/dialog";
 import { isDesktop } from "@/lib/transport";
 import {
@@ -17,7 +18,7 @@ import { useExtensionStore } from "@/stores/extension-store";
 import { ConfigSection } from "./config-section";
 import { ExtensionsSummaryCard } from "./extensions-summary-card";
 import { SectionAnchorRail } from "./section-anchor-rail";
-import { SetupPanel } from "./setup-panel";
+import { SetupPanel, ViewingMachine } from "./setup-panel";
 
 export function AgentDetail() {
   const { t } = useTranslation("agents");
@@ -49,6 +50,9 @@ export function AgentDetail() {
     if (!agent) return c;
     for (const ext of allExtensions) {
       if (!ext.agents.includes(agent.name)) continue;
+      // With all environments shown, count this machine's, like the files.
+      const owner = splitId(ext.id)?.environment;
+      if (ext.environments && owner !== "local") continue;
       const s = ext.scope;
       if (scope.type === "global" && s.type !== "global") continue;
       if (
@@ -114,8 +118,9 @@ export function AgentDetail() {
               {t("detail.notDetected")}
             </p>
           )}
+          <ViewingMachine />
         </div>
-        <div className="flex gap-1.5">
+        <div className="flex shrink-0 gap-1.5">
           <button
             onClick={() => setShowAddForm(true)}
             className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md border border-dashed border-border text-muted-foreground hover:bg-muted/50 transition-colors"

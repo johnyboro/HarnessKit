@@ -8,6 +8,7 @@ import { useAgentStore } from "@/stores/agent-store";
 import { BUILTIN_PACK_PREFIX, inScope } from "@/stores/extension-helpers";
 import { useExtensionStore } from "@/stores/extension-store";
 import { useScopeStore } from "@/stores/scope-store";
+import { useSyncStore } from "@/stores/sync-store";
 
 const TAG_COLORS = [
   "bg-primary/10 text-primary",
@@ -76,6 +77,9 @@ export function ExtensionFilters() {
     (s) => s.setHideVendorBaseline,
   );
   const agents = useAgentStore((s) => s.agents);
+  const syncReport = useSyncStore((s) => s.report);
+  const showBuiltin = useSyncStore((s) => s.showBuiltin);
+  const setShowBuiltin = useSyncStore((s) => s.setShowBuiltin);
   /** `pack -> the agent that ships it`, from the backend capabilities. */
   const shippedBy = useMemo(() => {
     const map = new Map<string, string>();
@@ -117,6 +121,15 @@ export function ExtensionFilters() {
     () => [...builtinCounts.values()].reduce((a, b) => a + b, 0),
     [builtinCounts],
   );
+  // Skills and plugins that came with an app, found while reading what syncs.
+  const hasShipped =
+    !!syncReport &&
+    (syncReport.builtin_plugins.length > 0 ||
+      [...syncReport.items, ...syncReport.untracked].some(
+        (item) => item.builtin === "unchanged",
+      ));
+  const hidingBuiltin =
+    (hasShipped && !showBuiltin) || (hideableCount > 0 && hideVendorBaseline);
   const agentOrder = useAgentStore((s) => s.agentOrder);
   const enabledAgents = useMemo(
     () =>
@@ -182,13 +195,16 @@ export function ExtensionFilters() {
             No count: the result count sits right next to it and already moves
             when this is toggled. Rendered only where something is actually
             hideable, so agents that ship no extensions never see it. */}
-        {hideableCount > 0 && (
+        {(hideableCount > 0 || hasShipped) && (
           <button
-            onClick={() => setHideVendorBaseline(!hideVendorBaseline)}
-            aria-pressed={hideVendorBaseline}
+            onClick={() => {
+              setHideVendorBaseline(!hidingBuiltin);
+              setShowBuiltin(hidingBuiltin);
+            }}
+            aria-pressed={hidingBuiltin}
             className={clsx(
               "shrink-0 rounded-md px-2 py-0.5 text-xs transition-colors",
-              hideVendorBaseline
+              hidingBuiltin
                 ? "bg-primary/10 text-primary hover:bg-primary/20"
                 : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
             )}

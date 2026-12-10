@@ -74,6 +74,15 @@ export type AgentRules = {
   mcp: Record<string, Access>;
 };
 
+/** A skill or plugin of a named Hermes profile. */
+export type ProfileExtension = {
+  setup: string;
+  kind: "skill" | "plugin";
+  name: string;
+  enabled: boolean;
+  builtin: boolean;
+};
+
 export type SyncReport = {
   items: SyncItem[];
   untracked: Candidate[];
@@ -85,8 +94,14 @@ export type SyncReport = {
   setups: Setup[];
   files: SyncFile[];
   agents: AgentRules[];
+  builtin_plugins: string[];
+  profile_extensions: ProfileExtension[];
   peers: { name: string; error?: string }[];
 };
+
+/** The name of the machine the report is about. */
+export const thisMachine = (report: SyncReport | undefined) =>
+  report?.machines.find((machine) => machine.id === report.machine)?.name;
 
 const ITEM_ATTENTION = [
   "new_from_library",
@@ -113,7 +128,9 @@ export function itemNeedsAttention(item: SyncItem | Candidate): boolean {
 
 export function fileNeedsAttention(file: SyncFile): boolean {
   // A change made here only waits for someone when this file asks first.
-  if (file.status === "local_change") return file.mode === "manual";
+  if (file.status === "local_change" || file.status === "not_sent") {
+    return file.mode === "manual";
+  }
   return FILE_ATTENTION.includes(file.status);
 }
 
@@ -129,23 +146,24 @@ export function setupName(id: string): string {
   return profile ? `${base} · ${profile}` : base;
 }
 
-/** Library keys that can stand for one extension shown by these agents. */
+/** Keys that can stand for one extension shown by these agents. */
 export function itemKeys(
   kind: string,
   name: string,
   agents: string[],
 ): string[] {
-  if (kind !== "skill" && kind !== "mcp") return [];
+  if (kind !== "skill" && kind !== "mcp" && kind !== "plugin") return [];
   const keys = agents.map((agent) => `${kind}/${agent}/${name}`);
   return kind === "skill" ? [...keys, `skill/shared/${name}`] : keys;
 }
 
-/** Came with the app and was never edited, so there is nothing to sync. */
+/** Came with the app and was never edited. */
 export function isUntouchedBuiltin(
   report: SyncReport | undefined,
   keys: string[],
 ): boolean {
   if (!report) return false;
+  if (report.builtin_plugins.some((key) => keys.includes(key))) return true;
   const found = [...report.items, ...report.untracked].filter((item) =>
     keys.includes(item.key),
   );

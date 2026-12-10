@@ -23,7 +23,6 @@ import { toast } from "@/stores/toast-store";
 export default function ExtensionsPage() {
   const { t } = useTranslation("extensions");
   const { t: tc } = useTranslation("common");
-  const { t: te } = useTranslation("environments");
   const hydrated = useScopeStore((s) => s.hydrated);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -140,12 +139,12 @@ export default function ExtensionsPage() {
     ).length;
   }, [updateStatuses, grouped]);
   const syncReport = useSyncStore((s) => s.report);
-  const showBuiltin = useSyncStore((s) => s.showBuiltin);
-  const setShowBuiltin = useSyncStore((s) => s.setShowBuiltin);
   const loadSync = useSyncStore((s) => s.load);
   useEffect(() => {
     void loadSync();
   }, [loadSync]);
+  // What counts as built in is read from the sync report, so follow both.
+  useSyncStore((s) => s.showBuiltin);
   const data = useExtensionStore((s) => s.filtered());
   // Over every group, not the filtered view: a row selected before a filter
   // hid it is still selected (batch enable/disable reads the same set).
@@ -295,19 +294,6 @@ export default function ExtensionsPage() {
           )}
         </div>
         <ExtensionFilters />
-        {syncReport &&
-          [...syncReport.items, ...syncReport.untracked].some(
-            (item) => item.builtin === "unchanged",
-          ) && (
-            <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={showBuiltin}
-                onChange={(event) => setShowBuiltin(event.target.checked)}
-              />
-              {te("share.showBuiltin")}
-            </label>
-          )}
         {syncReport && <PendingItems report={syncReport} />}
       </div>
 

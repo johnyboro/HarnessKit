@@ -1,4 +1,4 @@
-import { ChevronRight, Package } from "lucide-react";
+import { ChevronRight, Monitor } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccessEditor } from "@/components/sync/access-editor";
@@ -9,7 +9,9 @@ import {
   SyncLoading,
 } from "@/components/sync/controls";
 import { FileSync } from "@/components/sync/file-sync";
-import { ItemList } from "@/components/sync/item-sync";
+import { ItemSync } from "@/components/sync/item-sync";
+import { useSaving } from "@/hooks/use-saving";
+import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
 import {
   type AgentRules,
   isAgentFile,
@@ -17,6 +19,7 @@ import {
   type SyncFile,
   type SyncReport,
   setupName,
+  thisMachine,
 } from "@/lib/sync";
 import {
   type AgentConfigFile,
@@ -25,6 +28,7 @@ import {
 } from "@/lib/types";
 import { useSyncStore } from "@/stores/sync-store";
 import { ConfigSection } from "./config-section";
+import { ExtensionsSummaryCard } from "./extensions-summary-card";
 import { SectionAnchorRail } from "./section-anchor-rail";
 
 const heading =
@@ -117,7 +121,9 @@ export function SetupSharing({
           />
         </span>
         <span className="flex items-center gap-2">
-          {t("share.thisMachine")}
+          {t("share.onMachine", {
+            machine: thisMachine(report) ?? t("share.thisComputer"),
+          })}
           <ModeSelect
             label={t("share.modeFor", { name })}
             value={setup.mode}
@@ -129,7 +135,10 @@ export function SetupSharing({
       </div>
       <p className="text-xs text-muted-foreground">
         {setup.share.kind === "local"
-          ? t("share.setupLocal", { name })
+          ? t("share.setupLocal", {
+              name,
+              machine: thisMachine(report) ?? t("share.thisComputer"),
+            })
           : t(`share.modeHelp.${setup.mode}`)}
       </p>
       {error && (
@@ -216,27 +225,180 @@ function asConfigFile(file: SyncFile): AgentConfigFile {
   };
 }
 
+/** Says whose files these are, once there is more than one machine. */
+export function ViewingMachine() {
+  const { t } = useTranslation("environments");
+  const report = useSyncStore((s) => s.report);
+  const machine = thisMachine(report);
+  if (!machine || (report?.machines.length ?? 0) < 2) return null;
+  return (
+    <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+      <Monitor size={12} aria-hidden="true" className="shrink-0" />
+      {getEnvironmentTarget() === ALL_TARGET
+        ? t("share.viewingAll", { machine })
+        : t("share.viewing", { machine })}
+    </p>
+  );
+}
+
+/** The skills and plugins of a named profile, each with its own switch. */
+function ProfileExtensions({
+  setupId,
+  report,
+}: {
+  setupId: string;
+  report: SyncReport;
+}) {
+  const { t } = useTranslation("environments");
+  const showBuiltin = useSyncStore((s) => s.showBuiltin);
+  const setShowBuiltin = useSyncStore((s) => s.setShowBuiltin);
+  const send = useSyncStore((s) => s.send);
+  const [open, setOpen] = useState(false);
+  const [saving, track] = useSaving<string>();
+  const installed = report.profile_extensions.filter(
+    (entry) => entry.setup === setupId,
+  );
+  const items = [...report.items, ...report.untracked].filter(
+    (item) => item.agent === setupId,
+  );
+  const key = (kind: string, name: string) => `${kind}/${setupId}/${name}`;
+  // What is here, and what other machines have that is not.
+  const rows = [
+    ...installed.map((entry) => ({
+      key: key(entry.kind, entry.name),
+      kind: entry.kind,
+      name: entry.name,
+      builtin: entry.builtin,
+      entry,
+    })),
+    ...items
+      .filter(
+        (item) =>
+          !installed.some((entry) => key(entry.kind, entry.name) === item.key),
+      )
+      .map((item) => ({
+        key: item.key,
+        kind: item.kind,
+        name: item.name,
+        builtin: false,
+        entry: undefined,
+      })),
+  ].sort((a, b) => a.name.localeCompare(b.name));
+  if (rows.length === 0) return null;
+  const count = (kind: string) =>
+    rows.filter((row) => row.kind === kind).length;
+  const shown = rows.filter((row) => showBuiltin || !row.builtin);
+  return (
+    <>
+      <ExtensionsSummaryCard
+        counts={{
+          skill: count("skill"),
+          mcp: count("mcp"),
+          plugin: count("plugin"),
+          hook: 0,
+          cli: 0,
+        }}
+        agentName={setupId}
+        list={{
+          label: open ? t("share.hideList") : t("share.manage"),
+          open,
+          toggle: () => setOpen(!open),
+        }}
+      />
+      {open && (
+        <div className="-mt-3 mb-5 space-y-2">
+          {rows.some((row) => row.builtin) && (
+            <button
+              type="button"
+              aria-pressed={showBuiltin}
+              onClick={() => setShowBuiltin(!showBuiltin)}
+              className={`rounded-md px-2 py-0.5 text-xs transition-colors ${showBuiltin ? "bg-primary/10 text-primary hover:bg-primary/20" : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+            >
+              {t("share.showBuiltin")}
+            </button>
+          )}
+          {shown.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {t("share.allBuiltin")}
+            </p>
+          ) : (
+            <ul className={`${card} divide-y divide-border/50`}>
+              {shown.map((row) => {
+                const item = items.find((entry) => entry.key === row.key);
+                const { entry } = row;
+                const on =
+                  saving?.value === `${row.key}:off`
+                    ? false
+                    : saving?.value === `${row.key}:on`
+                      ? true
+                      : entry?.enabled;
+                return (
+                  <li
+                    key={row.key}
+                    className="flex flex-wrap items-center gap-2 px-4 py-2"
+                  >
+                    <span className="text-[13px] font-medium">{row.name}</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {t(`share.kind.${row.kind}`)}
+                    </span>
+                    {row.builtin && (
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        {t("share.builtin.unchanged")}
+                      </span>
+                    )}
+                    <span className="ml-auto flex flex-wrap items-center gap-2">
+                      {item && !row.builtin && <ItemSync item={item} />}
+                      {entry && (
+                        <button
+                          type="button"
+                          aria-pressed={on}
+                          aria-label={t("share.toggle", { name: row.name })}
+                          disabled={!!saving}
+                          onClick={() =>
+                            track(
+                              `${row.key}:${on ? "off" : "on"}`,
+                              send({
+                                kind: "set_profile_extension",
+                                setup: setupId,
+                                target: entry.kind,
+                                name: entry.name,
+                                enabled: !on,
+                              }),
+                            )
+                          }
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${on ? "bg-primary/15 text-primary hover:bg-primary/20" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
+                        >
+                          {on ? t("share.enabled") : t("share.disabled")}
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 /** A named Hermes profile, laid out like the page of an agent. */
 export function ProfileDetail({ setupId }: { setupId: string }) {
   const { t } = useTranslation("environments");
-  const { t: ta } = useTranslation("agents");
   const report = useSyncStore((s) => s.report);
   const setup = report?.setups.find((entry) => entry.id === setupId);
   const files = (report?.files ?? [])
     .filter((file) => file.setup === setupId)
     .map(asConfigFile);
-  const items = [...(report?.items ?? []), ...(report?.untracked ?? [])].filter(
-    (item) => item.agent === setupId,
-  );
-  const skills = items.filter((item) => item.kind === "skill").length;
-  const mcp = items.length - skills;
-  const own = items.filter((item) => item.builtin !== "unchanged");
-  const bundled = items.length - own.length;
   return (
     <div className="flex-1 overflow-y-auto overscroll-contain p-5">
-      <h2 className="mb-6 text-2xl font-bold tracking-tight">
-        {setupName(setupId)}
-      </h2>
+      <div className="mb-6">
+        <h2 className="text-2xl font-bold tracking-tight">
+          {setupName(setupId)}
+        </h2>
+        <ViewingMachine />
+      </div>
       {!report && <SyncLoading />}
       {report && setup && (
         <>
@@ -256,46 +418,8 @@ export function ProfileDetail({ setupId }: { setupId: string }) {
               agentName={setupId}
             />
           ))}
-          {items.length > 0 && (
-            <div className="mb-5" id="section-extensions">
-              <div className="mb-2 flex items-center gap-2 px-1">
-                <Package size={14} className="text-muted-foreground" />
-                <span className={heading}>{ta("summary.title")}</span>
-                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                  {items.length}
-                </span>
-              </div>
-              <div className="mb-2 rounded-lg border border-border p-3.5">
-                <p className="flex gap-4 text-[13px]">
-                  {skills > 0 && (
-                    <span>
-                      <strong>{skills}</strong>{" "}
-                      <span className="text-muted-foreground">
-                        {ta("summary.skill")}
-                      </span>
-                    </span>
-                  )}
-                  {mcp > 0 && (
-                    <span>
-                      <strong>{mcp}</strong>{" "}
-                      <span className="text-muted-foreground">
-                        {ta("summary.mcp")}
-                      </span>
-                    </span>
-                  )}
-                </p>
-                {bundled > 0 && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t("share.bundled", { count: bundled })}
-                  </p>
-                )}
-              </div>
-              {own.length > 0 && <ItemList items={own} />}
-            </div>
-          )}
-          <SectionAnchorRail
-            revisionKey={`${setupId}|${files.length}|${items.length}`}
-          />
+          <ProfileExtensions setupId={setupId} report={report} />
+          <SectionAnchorRail revisionKey={`${setupId}|${files.length}`} />
         </>
       )}
     </div>

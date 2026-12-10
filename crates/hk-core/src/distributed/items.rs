@@ -9,10 +9,10 @@ use super::library::SyncPolicy;
 use super::merge::{self, FileWrite, SharedItem, SharedState};
 use super::setups::{self, FileView, SetupView, Share, ShareKind};
 use super::{EnvironmentIdentity, Harness, Library, NodeRegistry, native_file::save_state};
-use crate::adapter::AgentAdapter;
+use crate::adapter::{AgentAdapter, hermes::HermesAdapter};
 use crate::models::{ConfigScope, Extension, ExtensionKind};
 use crate::store::Store;
-use crate::{manager, scanner};
+use crate::{deployer, manager, scanner};
 use anyhow::{Context, Result, ensure};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -111,6 +111,14 @@ pub enum ItemRequest {
         key: String,
     },
     /// Turn an item on or off for every machine.
+    /// Switch a skill or plugin of a named Hermes profile on or off.
+    SetProfileExtension {
+        setup: String,
+        /// `skill` or `plugin`.
+        target: String,
+        name: String,
+        enabled: bool,
+    },
     SetEnabled {
         key: String,
         enabled: bool,
@@ -213,6 +221,36 @@ pub struct ItemsReport {
     pub setups: Vec<SetupView>,
     pub files: Vec<FileView>,
     pub agents: Vec<super::agent_rules::AgentRules>,
+    /// Keys of plugins a harness installed by itself.
+    pub builtin_plugins: Vec<String>,
+    /// What each named Hermes profile has; these are not in the extension list.
+    pub profile_extensions: Vec<ProfileExtension>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProfileExtension {
+    pub setup: String,
+    pub kind: &'static str,
+    pub name: String,
+    pub enabled: bool,
+    pub builtin: bool,
+}
+
+/// The Hermes home whose configuration is in `root`.
+fn hermes_at(root: &Path) -> HermesAdapter {
+    HermesAdapter::at_root(crate::home_dir(), root.to_owned())
+}
+
+/// Switch a skill of a named Hermes profile on or off the way Hermes does.
+fn toggle_profile_skill(skills: &Path, dir: &Path, name: &str, enabled: bool) -> Result<()> {
+    let root = skills.parent().context("Invalid profile folder")?;
+    deployer::set_hermes_skill_enabled(&root.join("config.yaml"), name, enabled)?;
+    // One switched off by renaming its file is switched back on here.
+    let renamed = dir.join("SKILL.md.disabled");
+    if enabled && renamed.is_file() {
+        fs::rename(renamed, dir.join("SKILL.md"))?;
+    }
+    Ok(())
 }
 
 /// Another machine can deliver changes while a list is being edited; start the
@@ -382,6 +420,10 @@ fn installed(host: &Host<'_>) -> Result<BTreeMap<String, Installed>> {
         }
     }
     for (setup, skills) in hermes_profiles() {
+        let disabled = skills
+            .parent()
+            .map(|root| hermes_at(root).disabled_skills())
+            .unwrap_or_default();
         let mut dirs = Vec::new();
         find_skills(&skills, 2, &mut dirs);
         for dir in dirs {
@@ -392,7 +434,7 @@ fn installed(host: &Host<'_>) -> Result<BTreeMap<String, Installed>> {
             found.insert(
                 format!("skill/{setup}/{name}"),
                 Installed {
-                    enabled: dir.join("SKILL.md").is_file(),
+                    enabled: dir.join("SKILL.md").is_file() && !disabled.contains(&name),
                     dir: Some(dir),
                     id: None,
                     builtin,
@@ -878,13 +920,117 @@ impl Cycle<'_> {
                 let store = self.host.store.lock();
                 manager::toggle_extension_with_adapters(&store, self.host.adapters, id, wanted)?;
             } else if let Some(dir) = &row.dir {
-                let (on, off) = (dir.join("SKILL.md"), dir.join("SKILL.md.disabled"));
-                let (from, to) = if wanted { (off, on) } else { (on, off) };
-                fs::rename(from, to)?;
+                let (_, agent, name) = parse_key(key)?;
+                let skills = self.profiles.get(agent).context("That profile is gone")?;
+                toggle_profile_skill(skills, dir, name, wanted)?;
             }
             self.changed = true;
         }
         Ok(())
+    }
+
+    /// Turn something on or off everywhere it is shared.
+    fn set_enabled(&mut self, key: &str, enabled: bool) -> Result<()> {
+        parse_key(key)?;
+        let key = self.canonical(key);
+        // Something nobody shared stays a choice of its own machine.
+        if let Some(item) = self.shared.items.get_mut(&key) {
+            item.enabled = enabled;
+            self.commit(&key, None, false)?;
+            self.local.items.entry(key.clone()).or_default().enabled = None;
+            self.apply_enabled(&key)?;
+        }
+        Ok(())
+    }
+
+    fn set_profile_extension(
+        &mut self,
+        setup: &str,
+        kind: &str,
+        name: &str,
+        enabled: bool,
+    ) -> Result<()> {
+        let skills = self
+            .profiles
+            .get(setup)
+            .context("This machine has no such profile")?;
+        match kind {
+            "skill" => {
+                let key = format!("skill/{setup}/{name}");
+                if self.shared.items.contains_key(&key) {
+                    return self.set_enabled(&key, enabled);
+                }
+                let dir = self
+                    .rows
+                    .get(&key)
+                    .and_then(|row| row.dir.as_deref())
+                    .context("That skill is not installed here")?;
+                toggle_profile_skill(skills, dir, name, enabled)?;
+                self.changed = true;
+            }
+            "plugin" => {
+                let root = skills.parent().context("Invalid profile folder")?;
+                ensure!(
+                    hermes_at(root)
+                        .read_plugins()
+                        .iter()
+                        .any(|plugin| plugin.name == name),
+                    "That plugin is not installed here"
+                );
+                deployer::set_hermes_plugin_enabled(&root.join("config.yaml"), name, enabled)?;
+            }
+            _ => anyhow::bail!("Unrecognized item"),
+        }
+        Ok(())
+    }
+
+    /// Keys of the plugins Hermes installed by itself, and what each named
+    /// profile has.
+    fn hermes_extensions(&self) -> (Vec<String>, Vec<ProfileExtension>) {
+        let mut builtin_plugins = Vec::new();
+        let mut found = Vec::new();
+        let main = self
+            .host
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.name() == "hermes" && adapter.detect())
+            .map(|adapter| ("hermes".to_owned(), adapter.base_dir()));
+        let profiles = self
+            .profiles
+            .iter()
+            .filter_map(|(setup, skills)| Some((setup.clone(), skills.parent()?.to_owned())));
+        for (setup, root) in main.chain(profiles) {
+            let hermes = hermes_at(&root);
+            let defaults = hermes.default_plugins();
+            builtin_plugins.extend(defaults.iter().map(|name| format!("plugin/{setup}/{name}")));
+            if !setup.contains('@') {
+                continue;
+            }
+            for plugin in hermes.read_plugins() {
+                found.push(ProfileExtension {
+                    setup: setup.clone(),
+                    kind: "plugin",
+                    builtin: defaults.contains(&plugin.name),
+                    name: plugin.name,
+                    enabled: plugin.enabled,
+                });
+            }
+        }
+        for (key, row) in &self.rows {
+            if let Ok(("skill", setup, name)) = parse_key(key)
+                && setup.contains('@')
+            {
+                found.push(ProfileExtension {
+                    setup: setup.to_owned(),
+                    kind: "skill",
+                    name: name.to_owned(),
+                    enabled: row.enabled,
+                    builtin: row.builtin == Some(builtin::UNCHANGED),
+                });
+            }
+        }
+        builtin_plugins.sort();
+        (builtin_plugins, found)
     }
 
     fn refresh_rows(&mut self) -> Result<()> {
@@ -1047,6 +1193,8 @@ impl Cycle<'_> {
             setups: Vec::new(),
             files: Vec::new(),
             agents: Vec::new(),
+            builtin_plugins: Vec::new(),
+            profile_extensions: Vec::new(),
         })
     }
 }
@@ -1237,21 +1385,19 @@ impl Library {
                         cycle.remove_here(&key)?;
                     }
                 }
-                ItemRequest::SetEnabled { key, enabled } => {
-                    parse_key(&key)?;
-                    let key = cycle.canonical(&key);
-                    // Something nobody shared stays a choice of its own machine.
-                    if let Some(item) = cycle.shared.items.get_mut(&key) {
-                        item.enabled = enabled;
-                        cycle.commit(&key, None, false)?;
-                        cycle.local.items.entry(key.clone()).or_default().enabled = None;
-                        cycle.apply_enabled(&key)?;
-                    }
-                }
+                ItemRequest::SetEnabled { key, enabled } => cycle.set_enabled(&key, enabled)?,
+                ItemRequest::SetProfileExtension {
+                    setup,
+                    target,
+                    name,
+                    enabled,
+                } => cycle.set_profile_extension(&setup, &target, &name, enabled)?,
                 _ => {}
             }
             cycle.refresh_rows()?;
-            cycle.report(act)
+            let mut report = cycle.report(act)?;
+            (report.builtin_plugins, report.profile_extensions) = cycle.hermes_extensions();
+            Ok(report)
         })?;
         let (setups, files) = self.setup_views()?;
         report.agents = super::agent_rules::collect(&files);

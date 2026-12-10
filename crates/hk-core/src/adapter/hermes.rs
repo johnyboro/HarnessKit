@@ -195,6 +195,21 @@ impl HermesAdapter {
             .collect()
     }
 
+    /// Skills switched off in this home's config.
+    pub(crate) fn disabled_skills(&self) -> std::collections::HashSet<String> {
+        self.config_strings("skills", "disabled")
+    }
+
+    /// Plugins Hermes installed in this home by itself, recorded so that one
+    /// the user removes stays removed.
+    pub(crate) fn default_plugins(&self) -> std::collections::HashSet<String> {
+        self.config()
+            .and_then(|config| config.get("_default_plugins_installed").map(name_list))
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    }
+
     /// Build a `PluginEntry` from a `plugin.yaml` manifest path. The plugin name
     /// comes from the manifest's `name` key, falling back to the parent directory
     /// name. Returns `None` if the manifest can't be parsed or no name is derivable.

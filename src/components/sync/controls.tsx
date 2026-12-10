@@ -1,9 +1,17 @@
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Dropdown } from "@/components/ui/dropdown";
+import { AppSelect } from "@/components/ui/app-select";
 import { useSaving } from "@/hooks/use-saving";
-import { MODES, type Mode, type Share, type SyncReport } from "@/lib/sync";
+import {
+  MODES,
+  type Mode,
+  type Share,
+  type SyncReport,
+  thisMachine,
+} from "@/lib/sync";
+import { useSyncStore } from "@/stores/sync-store";
+import { MachinePicker } from "./machine-picker";
 
 export const button =
   "rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50";
@@ -21,6 +29,7 @@ const TONES: Record<string, string> = {
   new_from_library: "info",
   changed_here: "warn",
   local_change: "warn",
+  not_sent: "warn",
   removed_here: "warn",
   needs_trust: "warn",
   needs_review: "warn",
@@ -38,11 +47,14 @@ const TONE: Record<string, string> = {
 
 export function StatusChip({ status }: { status: string }) {
   const { t } = useTranslation("environments");
+  const report = useSyncStore((s) => s.report);
+  // "Here" means nothing while several machines are on screen, so name it.
+  const machine = thisMachine(report) ?? t("share.thisComputer");
   return (
     <span
       className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${TONE[TONES[status] ?? "muted"]}`}
     >
-      {t(`share.status.${status}` as "share.status.current")}
+      {t(`share.status.${status}` as "share.status.current", { machine })}
     </span>
   );
 }
@@ -109,7 +121,7 @@ export function ModeSelect({
   ];
   return (
     <span className="inline-flex items-center gap-2">
-      <Dropdown
+      <AppSelect
         label={label}
         value={shown ?? ""}
         options={options}
@@ -143,8 +155,9 @@ export function ShareSelect({
   onChange: (kind: Share["kind"] | null, machines: string[]) => unknown;
 }) {
   const { t } = useTranslation("environments");
-  // Choosing "selected" does nothing until the machines are ticked.
+  // Choosing "selected" does nothing until the machines are picked.
   const [choosing, setChoosing] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [saving, track] = useSaving<Choice>();
   const current = inherited && !inherited.own ? null : share.kind;
   const kind = saving ? saving.value.kind : choosing ? "selected" : current;
@@ -152,11 +165,21 @@ export function ShareSelect({
     ? saving.value.machines
     : share.kind === "selected"
       ? (share.machines ?? [])
-      : report.machine
-        ? [report.machine]
-        : [];
+      : share.kind === "all"
+        ? report.machines.map((machine) => machine.id)
+        : report.machine
+          ? [report.machine]
+          : [];
   const change = (next: Share["kind"] | null, machines: string[]) =>
     track({ kind: next, machines }, onChange(next, machines));
+  const close = (machines: string[] | null) => {
+    setPicking(false);
+    setChoosing(false);
+    if (!machines) return;
+    // Closing the menu without changing a tick changes nothing.
+    if ([...machines].sort().join() === [...chosen].sort().join()) return;
+    change("selected", machines);
+  };
   const options = [
     ...(inherited
       ? [
@@ -168,11 +191,16 @@ export function ShareSelect({
       : []),
     { value: "all", label: t("share.all") },
     { value: "selected", label: t("share.selected") },
-    { value: "local", label: t("share.local") },
+    {
+      value: "local",
+      label: t("share.local", {
+        machine: thisMachine(report) ?? t("share.thisComputer"),
+      }),
+    },
   ];
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <Dropdown
+      <AppSelect
         label={label}
         value={kind ?? ""}
         options={options}
@@ -181,33 +209,24 @@ export function ShareSelect({
           const next = value as Share["kind"] | "";
           if (next === "selected") {
             setChoosing(true);
+            setPicking(true);
             return;
           }
           setChoosing(false);
           change(next || null, []);
         }}
       />
-      {kind === "selected" &&
-        report.machines.map((machine) => (
-          <label key={machine.id} className="flex items-center gap-1 text-xs">
-            <input
-              type="checkbox"
-              className="accent-primary"
-              disabled={!!saving}
-              checked={!choosing && chosen.includes(machine.id)}
-              onChange={(event) => {
-                const start = choosing ? [] : chosen;
-                const next = event.target.checked
-                  ? [...start, machine.id]
-                  : start.filter((id) => id !== machine.id);
-                if (next.length === 0) return;
-                setChoosing(false);
-                change("selected", next);
-              }}
-            />
-            {machine.name}
-          </label>
-        ))}
+      {kind === "selected" && (
+        <MachinePicker
+          label={t("share.machinesFor", { name: label })}
+          machines={report.machines}
+          chosen={chosen}
+          open={picking}
+          disabled={!!saving}
+          onOpen={() => setPicking(true)}
+          onClose={close}
+        />
+      )}
       {saving && <Saving />}
     </span>
   );

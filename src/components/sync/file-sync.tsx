@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type SyncFile, type SyncReport, setupName } from "@/lib/sync";
+import {
+  type SyncFile,
+  type SyncReport,
+  setupName,
+  thisMachine,
+} from "@/lib/sync";
 import { transport } from "@/lib/transport";
 import { failureMessage, useSyncStore } from "@/stores/sync-store";
 import {
@@ -23,6 +28,7 @@ type Views = { mine: Review; shared?: Review; merge?: Review };
 
 const COMPARABLE = [
   "local_change",
+  "not_sent",
   "ready_to_apply",
   "needs_trust",
   "needs_review",
@@ -44,6 +50,7 @@ function Version({ title, text }: { title: string; text: string }) {
 /** Both versions of a file side by side, with the choices between them. */
 function Compare({ file }: { file: SyncFile }) {
   const { t } = useTranslation("environments");
+  const report = useSyncStore((s) => s.report);
   const send = useSyncStore((s) => s.send);
   const [views, setViews] = useState<Views>();
   const [busy, setBusy] = useState(false);
@@ -106,7 +113,9 @@ function Compare({ file }: { file: SyncFile }) {
           disabled={busy}
           onClick={() => void open()}
         >
-          {t("share.compare")}
+          {file.status === "not_sent"
+            ? t("share.reviewToShare")
+            : t("share.compare")}
         </button>
         {error && (
           <p role="alert" className="text-xs text-destructive">
@@ -118,14 +127,15 @@ function Compare({ file }: { file: SyncFile }) {
   }
 
   const conflict = file.status === "conflict";
+  const machine = thisMachine(report) ?? t("share.thisComputer");
   const canShare = file.mode !== "subscribe";
   const { mine, shared, merge } = views;
   return (
     <div className="space-y-2">
       <div className="grid gap-2 lg:grid-cols-2">
         <Version
-          title={t("share.mine")}
-          text={mine.content ?? t("share.notOnMachine")}
+          title={t("share.mine", { machine })}
+          text={mine.content ?? t("share.notOnMachine", { machine })}
         />
         <Version
           title={t("share.theirs")}
@@ -218,7 +228,9 @@ export function FileSync({
         </span>
         {file.library_profile && setup && (
           <span className="flex items-center gap-2">
-            {t("share.thisMachine")}
+            {t("share.onMachine", {
+              machine: thisMachine(report) ?? t("share.thisComputer"),
+            })}
             <ModeSelect
               label={t("share.modeFor", { name: file.path })}
               value={file.own_mode}

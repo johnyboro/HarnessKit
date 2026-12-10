@@ -1,6 +1,5 @@
-import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Dropdown } from "@/components/ui/dropdown";
+import { AppSelect } from "@/components/ui/app-select";
 import { useSaving } from "@/hooks/use-saving";
 import type { Access, AgentRules, SyncReport } from "@/lib/sync";
 import { useSyncStore } from "@/stores/sync-store";
@@ -34,7 +33,6 @@ function AccessControl({
   onChange,
 }: {
   label: string;
-  /** Codex can only switch a skill off. */
   codex: boolean;
   value: string;
   fallback: Access;
@@ -44,39 +42,28 @@ function AccessControl({
   const [saving, track] = useSaving<string>();
   const shown = saving ? saving.value : value;
   const change = (access: string) => track(access, onChange(access));
-  if (codex) {
-    return (
-      <span className="flex items-center gap-1.5">
-        {saving && (
-          <Loader2 size={12} aria-hidden="true" className="animate-spin" />
-        )}
-        <input
-          type="checkbox"
-          className="accent-primary"
-          aria-label={label}
-          disabled={!!saving}
-          checked={shown !== "deny"}
-          onChange={(event) => change(event.target.checked ? "" : "deny")}
-        />
-      </span>
-    );
-  }
+  const values = ["allow", ...(codex ? [] : ["ask"]), "deny"] as Access[];
   return (
-    <Dropdown
+    <AppSelect
       label={label}
       value={shown}
       saving={!!saving}
       options={[
+        // Codex can only switch a skill off, so anything else is its default.
         {
           value: "",
-          label: t("share.access.default", {
-            value: t(`share.access.${fallback}`),
-          }),
+          label: codex
+            ? t("share.access.allow")
+            : t("share.access.default", {
+                value: t(`share.access.${fallback}`),
+              }),
         },
-        ...(["allow", "ask", "deny"] as const).map((access) => ({
-          value: access,
-          label: t(`share.access.${access}`),
-        })),
+        ...values
+          .filter((access) => !codex || access === "deny")
+          .map((access) => ({
+            value: access,
+            label: t(`share.access.${access}`),
+          })),
       ]}
       onChange={change}
     />

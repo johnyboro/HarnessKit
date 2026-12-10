@@ -233,10 +233,15 @@ export function ExtensionTable({
           const everywhere = present
             ? present.length > 0 && present.every((env) => env.enabled)
             : ext.enabled;
-          const mixed =
-            Boolean(ext.environments) &&
-            on.length > 0 &&
-            (!everywhere || (present?.length ?? 0) < total);
+          const here = present?.length ?? 0;
+          const mixed = on.length > 0 && !!ext.environments && !everywhere;
+          // Not on every machine: say where it is instead of calling it mixed.
+          const partly = !!ext.environments && here > 0 && here < total;
+          const where =
+            present && here === 1
+              ? present[0].name
+              : te("share.someMachines", { on: here, total });
+          const state = everywhere ? t("table.enabled") : t("table.disabled");
           const nextEnabled = ext.environments ? !everywhere : !ext.enabled;
           return (
             <button
@@ -275,10 +280,10 @@ export function ExtensionTable({
               }
             >
               {mixed
-                ? `${te("mixed")} · ${te("onCount", { on: on.length, total })}`
-                : everywhere
-                  ? t("table.enabled")
-                  : t("table.disabled")}
+                ? `${te("mixed")} · ${te("onCount", { on: on.length, total: here })}`
+                : partly
+                  ? te("share.onlyOn", { state, where })
+                  : state}
             </button>
           );
         },

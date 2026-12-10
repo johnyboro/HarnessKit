@@ -508,6 +508,13 @@ impl Library {
                         binding.selector.native_profile.as_deref(),
                         DocumentAction::Review(DocumentReview::Summary),
                     ) {
+                        // Nothing to compare with: it has yet to be shared.
+                        Ok(report)
+                            if report.status == DocumentStatus::LocalChange
+                                && report.incoming_sha256.is_none() =>
+                        {
+                            ("not_sent".into(), None)
+                        }
                         Ok(report) => (status_name(report.status), None),
                         Err(error) => ("error".into(), Some(format!("{error:#}"))),
                     },
