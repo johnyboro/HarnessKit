@@ -6,7 +6,6 @@ export type SyncRequest = { kind: string } & Record<string, unknown>;
 
 interface SyncState {
   report?: SyncReport;
-  busy: boolean;
   error?: string;
   showBuiltin: boolean;
   setShowBuiltin: (show: boolean) => void;
@@ -24,7 +23,6 @@ export function failureMessage(failure: unknown): string {
   }
 }
 
-let latest = 0;
 let queue: Promise<unknown> = Promise.resolve();
 const changed: Array<() => void> = [];
 
@@ -33,21 +31,22 @@ export function onSyncChange(listener: () => void) {
   changed.push(listener);
 }
 
-export const useSyncStore = create<SyncState>((set) => {
+export const useSyncStore = create<SyncState>((set, get) => {
   const run = async (request: SyncRequest) => {
-    const turn = ++latest;
     const writes = request.kind !== "list";
-    if (writes) set({ busy: true, error: undefined });
+    if (writes) set({ error: undefined });
     try {
       const report = await transport<SyncReport>("library_items", { request });
-      if (turn === latest) set({ report, error: undefined });
+      // Only "Sync now" waits for the other machines, so only it can say how
+      // that went.
+      const peers =
+        request.kind === "sync" ? report.peers : (get().report?.peers ?? []);
+      set({ report: { ...report, peers }, error: undefined });
       if (writes) for (const listener of changed) listener();
       return true;
     } catch (failure) {
       set({ error: failureMessage(failure) });
       return false;
-    } finally {
-      if (writes) set({ busy: false });
     }
   };
   // The library takes one request at a time, so they are sent in turn.
@@ -57,7 +56,6 @@ export const useSyncStore = create<SyncState>((set) => {
     return result;
   };
   return {
-    busy: false,
     showBuiltin: false,
     setShowBuiltin: (showBuiltin) => set({ showBuiltin }),
     load: async () => {

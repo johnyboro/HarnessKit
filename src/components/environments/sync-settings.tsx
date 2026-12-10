@@ -1,7 +1,13 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { button, ModeSelect, primary } from "@/components/sync/controls";
+import {
+  button,
+  ModeSelect,
+  primary,
+  SyncLoading,
+} from "@/components/sync/controls";
+import { useSaving } from "@/hooks/use-saving";
 import { useSyncStore } from "@/stores/sync-store";
 
 const field =
@@ -13,14 +19,17 @@ const row =
 export function SyncSettings() {
   const { t } = useTranslation("environments");
   const report = useSyncStore((s) => s.report);
-  const busy = useSyncStore((s) => s.busy);
+  const [saving, track] = useSaving<"sync" | "remote">();
+  const syncing = saving?.value === "sync";
+  const busy = !!saving;
   const error = useSyncStore((s) => s.error);
   const send = useSyncStore((s) => s.send);
+  const load = useSyncStore((s) => s.load);
 
   useEffect(() => {
-    // The first sync also creates the local library on a new machine.
-    void send({ kind: "sync" });
-  }, [send]);
+    // Reading also creates the local library on a new machine.
+    void load();
+  }, [load]);
 
   return (
     <>
@@ -29,14 +38,14 @@ export function SyncSettings() {
           type="button"
           className={`${button} flex items-center gap-2`}
           disabled={busy}
-          onClick={() => void send({ kind: "sync" })}
+          onClick={() => track("sync", send({ kind: "sync" }))}
         >
           <RefreshCw
             size={14}
             aria-hidden="true"
-            className={busy ? "animate-spin" : undefined}
+            className={syncing ? "animate-spin" : undefined}
           />
-          {busy ? t("settings.syncing") : t("settings.syncNow")}
+          {syncing ? t("settings.syncing") : t("settings.syncNow")}
         </button>
         {report?.peers
           .filter((peer) => peer.error)
@@ -57,6 +66,7 @@ export function SyncSettings() {
           {error}
         </p>
       )}
+      {!report && !error && <SyncLoading />}
       {report && (
         <>
           <section className="space-y-2">
@@ -70,10 +80,7 @@ export function SyncSettings() {
               <ModeSelect
                 label={t("settings.defaultsLabel")}
                 value={report.default_mode}
-                disabled={busy}
-                onChange={(mode) =>
-                  void send({ kind: "set_default_mode", mode })
-                }
+                onChange={(mode) => send({ kind: "set_default_mode", mode })}
               />
             </div>
           </section>
@@ -93,7 +100,9 @@ export function SyncSettings() {
                   type="button"
                   className={button}
                   disabled={busy}
-                  onClick={() => void send({ kind: "set_remote", url: null })}
+                  onClick={() =>
+                    track("remote", send({ kind: "set_remote", url: null }))
+                  }
                 >
                   {t("settings.disconnect")}
                 </button>
@@ -104,11 +113,14 @@ export function SyncSettings() {
                 onSubmit={(event) => {
                   event.preventDefault();
                   const input = new FormData(event.currentTarget);
-                  void send({
-                    kind: "set_remote",
-                    url: String(input.get("url")).trim(),
-                    branch: String(input.get("branch")).trim(),
-                  });
+                  track(
+                    "remote",
+                    send({
+                      kind: "set_remote",
+                      url: String(input.get("url")).trim(),
+                      branch: String(input.get("branch")).trim(),
+                    }),
+                  );
                 }}
               >
                 <label className="min-w-60 flex-1 space-y-1 text-xs">
@@ -130,7 +142,9 @@ export function SyncSettings() {
                   />
                 </label>
                 <button type="submit" className={primary} disabled={busy}>
-                  {t("settings.connect")}
+                  {saving?.value === "remote"
+                    ? t("share.saving")
+                    : t("settings.connect")}
                 </button>
               </form>
             )}

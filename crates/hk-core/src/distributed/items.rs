@@ -1167,8 +1167,32 @@ impl Library {
         request: ItemRequest,
     ) -> Result<ItemsReport> {
         self.ensure_local(node_name)?;
+        // Being offline from the remote must not stop local changes, and no
+        // one else should wait while it is contacted.
+        if matches!(request, ItemRequest::Sync) {
+            let _ = self.refresh();
+        }
+        let write = !matches!(request, ItemRequest::List);
+        let report = self.offline().items_here(self, host, node_name, request)?;
+        if write {
+            self.push()?;
+        }
+        Ok(report)
+    }
+
+    /// `self` leaves the remote alone; `remote` is for connecting to one.
+    fn items_here(
+        &self,
+        remote: &Library,
+        host: &Host<'_>,
+        node_name: &str,
+        request: ItemRequest,
+    ) -> Result<ItemsReport> {
         let _syncing = SYNCING.lock();
-        let prepared = retry(|| self.prepare(node_name, &request))?;
+        let prepared = match &request {
+            ItemRequest::SetRemote { .. } => retry(|| remote.prepare(node_name, &request))?,
+            _ => retry(|| self.prepare(node_name, &request))?,
+        };
         if matches!(request, ItemRequest::Sync) {
             retry(|| self.sync_files(node_name))?;
         }
@@ -1352,11 +1376,15 @@ impl Library {
     /// One background pass: remote, files, then skills and MCP servers.
     pub fn sync_pass(&self, host: &Host<'_>, node_name: &str) -> Result<()> {
         self.ensure_local(node_name)?;
-        let _syncing = SYNCING.lock();
         // Being offline from the remote must not stop local syncing.
         let _ = self.refresh();
-        retry(|| self.sync_files(node_name))?;
-        self.with_cycle(host, |cycle| cycle.report(true).map(drop))
+        {
+            let _syncing = SYNCING.lock();
+            let local = self.offline();
+            retry(|| local.sync_files(node_name))?;
+            local.with_cycle(host, |cycle| cycle.report(true).map(drop))?;
+        }
+        self.push()
     }
 }
 
@@ -1460,8 +1488,8 @@ impl Library {
             .collect()
     }
 
-    /// A request from the UI, with changes fetched from and delivered to the
-    /// other machines around it.
+    /// A request from the UI. "Sync now" waits for the other machines; any
+    /// other change is delivered to them after the answer is sent.
     pub fn items_with_peers(
         &self,
         host: &Host<'_>,
@@ -1469,18 +1497,32 @@ impl Library {
         request: ItemRequest,
     ) -> Result<ItemsResponse> {
         let registry = NodeRegistry::new(self.data_dir());
-        if matches!(request, ItemRequest::List) {
+        if matches!(request, ItemRequest::Sync) {
+            self.ensure_local(node_name)?;
+            self.sync_peers(&registry);
+            let report = self.items(host, node_name, request)?;
+            return Ok(ItemsResponse {
+                report,
+                peers: self.sync_peers(&registry),
+            });
+        }
+        if matches!(request, ItemRequest::List | ItemRequest::SetRemote { .. }) {
             return Ok(ItemsResponse {
                 report: self.items(host, node_name, request)?,
                 peers: Vec::new(),
             });
         }
         self.ensure_local(node_name)?;
-        self.sync_peers(&registry);
-        let report = self.items(host, node_name, request)?;
+        let report = self.offline().items_here(self, host, node_name, request)?;
+        let library = Library::new(self.data_dir().to_owned());
+        std::thread::spawn(move || {
+            // The background pass tries again if the remote is unreachable.
+            let _ = library.refresh();
+            library.sync_peers(&registry);
+        });
         Ok(ItemsResponse {
             report,
-            peers: self.sync_peers(&registry),
+            peers: Vec::new(),
         })
     }
 

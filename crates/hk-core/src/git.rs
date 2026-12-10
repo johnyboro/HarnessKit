@@ -61,6 +61,9 @@ fn run_output(timeout: Duration, dir: Option<&Path>, args: &[&str]) -> Result<Ve
         .spawn()
         .map_err(|e| HkError::CommandFailed(format!("Failed to run git: {e}")))?;
     let deadline = Instant::now() + timeout;
+    // Most commands finish within milliseconds and a request can run hundreds
+    // of them, so look often at first and back off for the slow ones.
+    let mut pause = Duration::from_micros(100);
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -74,7 +77,8 @@ fn run_output(timeout: Duration, dir: Option<&Path>, args: &[&str]) -> Result<Ve
                 timeout.as_secs()
             )));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(20));
     };
     let read = |file: &mut std::fs::File| -> Result<Vec<u8>, HkError> {
         let mut bytes = Vec::new();

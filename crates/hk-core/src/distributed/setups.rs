@@ -86,6 +86,7 @@ pub struct FileView {
     pub path: String,
     /// Where it is on this machine.
     pub absolute: Option<PathBuf>,
+    pub size: u64,
     /// Shared differently from its setup.
     pub own_share: bool,
     pub share: Share,
@@ -511,10 +512,15 @@ impl Library {
                         Err(error) => ("error".into(), Some(format!("{error:#}"))),
                     },
                 };
+                let absolute = root
+                    .map(|root| root.path.join(&path))
+                    .filter(|path| path.is_file());
                 files.push(FileView {
-                    absolute: root
-                        .map(|root| root.path.join(&path))
-                        .filter(|path| path.is_file()),
+                    size: absolute
+                        .as_ref()
+                        .and_then(|path| path.metadata().ok())
+                        .map_or(0, |metadata| metadata.len()),
+                    absolute,
                     own_share: excluded || own.is_some(),
                     share: effective,
                     own_mode,

@@ -59,7 +59,9 @@ export function ConfigFileEntry({
 
   const handleNestedWheel = useScrollPassthrough();
   const report = useSyncStore((s) => s.report);
-  const synced = report?.files.find((entry) => entry.absolute === file.path);
+  const synced = report?.files.find(
+    (entry) => (entry.absolute ?? entry.key) === file.path,
+  );
   const rules = report?.agents.find((entry) => entry.key === synced?.key);
   const isExpanded = expandedFiles.has(file.path);
   const preview = previewCache.get(file.path) ?? null;

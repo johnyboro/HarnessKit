@@ -149,6 +149,8 @@
     "blockedFor": "Blocked for these agents: {{names}}",
     "elsewhere": "Agents not on this machine",
     "confirmUntrack": "Stop syncing {{name}}? Every machine keeps the copy it has, and the shared one is removed.",
-    "notOnMachine": "Not on this machine."
+    "notOnMachine": "Not on this machine.",
+    "loading": "Loading sync settings…",
+    "saving": "Saving…"
   }
 }

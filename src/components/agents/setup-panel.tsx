@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Package } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccessEditor } from "@/components/sync/access-editor";
@@ -6,6 +6,7 @@ import {
   ModeSelect,
   ShareSelect,
   StatusChip,
+  SyncLoading,
 } from "@/components/sync/controls";
 import { FileSync } from "@/components/sync/file-sync";
 import { ItemList } from "@/components/sync/item-sync";
@@ -13,14 +14,22 @@ import {
   type AgentRules,
   isAgentFile,
   type Setup,
+  type SyncFile,
   type SyncReport,
   setupName,
 } from "@/lib/sync";
+import {
+  type AgentConfigFile,
+  CONFIG_CATEGORY_ORDER,
+  type ConfigCategory,
+} from "@/lib/types";
 import { useSyncStore } from "@/stores/sync-store";
+import { ConfigSection } from "./config-section";
+import { SectionAnchorRail } from "./section-anchor-rail";
 
 const heading =
-  "text-xs font-semibold uppercase tracking-wider text-muted-foreground";
-const card = "overflow-hidden rounded-xl border border-border bg-card";
+  "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
+const card = "overflow-hidden rounded-lg border border-border";
 
 function AgentRow({
   path,
@@ -80,12 +89,11 @@ export function SetupSharing({
   report: SyncReport;
 }) {
   const { t } = useTranslation("environments");
-  const busy = useSyncStore((s) => s.busy);
   const send = useSyncStore((s) => s.send);
   const error = useSyncStore((s) => s.error);
   const name = setupName(setup.id);
   return (
-    <section className={`${card} space-y-2 p-3`}>
+    <section className={`${card} space-y-2 p-3.5`}>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
         <span className="flex flex-wrap items-center gap-2">
           {t("share.shareWith")}
@@ -93,14 +101,13 @@ export function SetupSharing({
             label={t("share.shareWithFor", { name })}
             share={setup.share}
             report={report}
-            disabled={busy}
             onChange={(share, machines) => {
               if (
                 share === "local" &&
                 !window.confirm(t("share.confirmStop", { name }))
               )
                 return;
-              void send({
+              return send({
                 kind: "share_setup",
                 setup: setup.id,
                 share,
@@ -114,9 +121,8 @@ export function SetupSharing({
           <ModeSelect
             label={t("share.modeFor", { name })}
             value={setup.mode}
-            disabled={busy}
             onChange={(mode) =>
-              void send({ kind: "set_setup_mode", setup: setup.id, mode })
+              send({ kind: "set_setup_mode", setup: setup.id, mode })
             }
           />
         </span>
@@ -147,7 +153,14 @@ export function SetupPanel({
   const { t } = useTranslation("environments");
   const report = useSyncStore((s) => s.report);
   const setup = report?.setups.find((entry) => entry.id === setupId);
-  if (!report || !setup) return null;
+  if (!report) {
+    return (
+      <div className="mb-6">
+        <SyncLoading />
+      </div>
+    );
+  }
+  if (!setup) return null;
   const agents = report.files.filter(
     (file) =>
       file.setup === setupId &&
@@ -180,52 +193,111 @@ export function SetupPanel({
   );
 }
 
-/** A named Hermes profile: its own sharing, files and skills. */
+/** Where a profile's file belongs among the sections of an agent page. */
+const categoryOf = (path: string): ConfigCategory =>
+  isAgentFile(path)
+    ? "subagents"
+    : path === "config.yaml"
+      ? "settings"
+      : "rules";
+
+function asConfigFile(file: SyncFile): AgentConfigFile {
+  return {
+    // A file another machine has is listed under its library key.
+    path: file.absolute ?? file.key,
+    agent: "hermes",
+    category: categoryOf(file.path),
+    scope: { type: "global" },
+    file_name: file.path.slice(file.path.lastIndexOf("/") + 1),
+    size_bytes: file.size,
+    modified_at: null,
+    is_dir: false,
+    exists: !!file.absolute,
+  };
+}
+
+/** A named Hermes profile, laid out like the page of an agent. */
 export function ProfileDetail({ setupId }: { setupId: string }) {
   const { t } = useTranslation("environments");
+  const { t: ta } = useTranslation("agents");
   const report = useSyncStore((s) => s.report);
   const setup = report?.setups.find((entry) => entry.id === setupId);
-  if (!report || !setup) return null;
-  const files = report.files.filter((file) => file.setup === setupId);
-  const items = [...report.items, ...report.untracked].filter(
+  const files = (report?.files ?? [])
+    .filter((file) => file.setup === setupId)
+    .map(asConfigFile);
+  const items = [...(report?.items ?? []), ...(report?.untracked ?? [])].filter(
     (item) => item.agent === setupId,
   );
+  const skills = items.filter((item) => item.kind === "skill").length;
+  const mcp = items.length - skills;
   const own = items.filter((item) => item.builtin !== "unchanged");
   const bundled = items.length - own.length;
   return (
-    <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">
-      <h2 className="text-2xl font-bold tracking-tight">
+    <div className="flex-1 overflow-y-auto overscroll-contain p-5">
+      <h2 className="mb-6 text-2xl font-bold tracking-tight">
         {setupName(setupId)}
       </h2>
-      {!setup.present && (
-        <p className="text-sm text-muted-foreground">
-          {t("share.noProfile", { name: setup.profile })}
-        </p>
-      )}
-      <SetupSharing setup={setup} report={report} />
-      <section className="space-y-2">
-        <h3 className={heading}>{t("share.files")}</h3>
-        <ul className={card}>
-          {files.map((file) => (
-            <li
-              key={file.key}
-              className="space-y-2 border-b border-border px-3 py-2 last:border-b-0"
-            >
-              <p className="text-[13px] font-medium">{file.path}</p>
-              <FileSync file={file} report={report} />
-            </li>
+      {!report && <SyncLoading />}
+      {report && setup && (
+        <>
+          {!setup.present && (
+            <p className="mb-4 text-sm text-muted-foreground">
+              {t("share.noProfile", { name: setup.profile })}
+            </p>
+          )}
+          <div className="mb-6">
+            <SetupSharing setup={setup} report={report} />
+          </div>
+          {CONFIG_CATEGORY_ORDER.map((category) => (
+            <ConfigSection
+              key={category}
+              category={category}
+              files={files.filter((file) => file.category === category)}
+              agentName={setupId}
+            />
           ))}
-        </ul>
-      </section>
-      <section className="space-y-2">
-        <h3 className={heading}>{t("share.skills")}</h3>
-        {own.length > 0 && <ItemList items={own} />}
-        {bundled > 0 && (
-          <p className="text-xs text-muted-foreground">
-            {t("share.bundled", { count: bundled })}
-          </p>
-        )}
-      </section>
+          {items.length > 0 && (
+            <div className="mb-5" id="section-extensions">
+              <div className="mb-2 flex items-center gap-2 px-1">
+                <Package size={14} className="text-muted-foreground" />
+                <span className={heading}>{ta("summary.title")}</span>
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  {items.length}
+                </span>
+              </div>
+              <div className="mb-2 rounded-lg border border-border p-3.5">
+                <p className="flex gap-4 text-[13px]">
+                  {skills > 0 && (
+                    <span>
+                      <strong>{skills}</strong>{" "}
+                      <span className="text-muted-foreground">
+                        {ta("summary.skill")}
+                      </span>
+                    </span>
+                  )}
+                  {mcp > 0 && (
+                    <span>
+                      <strong>{mcp}</strong>{" "}
+                      <span className="text-muted-foreground">
+                        {ta("summary.mcp")}
+                      </span>
+                    </span>
+                  )}
+                </p>
+                {bundled > 0 && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t("share.bundled", { count: bundled })}
+                  </p>
+                )}
+              </div>
+              {own.length > 0 && <ItemList items={own} />}
+            </div>
+          )}
+          <SectionAnchorRail
+            revisionKey={`${setupId}|${files.length}|${items.length}`}
+          />
+        </>
+      )}
     </div>
   );
 }

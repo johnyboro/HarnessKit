@@ -196,7 +196,6 @@ export function FileSync({
   report: SyncReport;
 }) {
   const { t } = useTranslation("environments");
-  const busy = useSyncStore((s) => s.busy);
   const send = useSyncStore((s) => s.send);
   const setup = report.setups.find((entry) => entry.id === file.setup);
   const name = setupName(file.setup);
@@ -212,9 +211,8 @@ export function FileSync({
             share={file.share}
             report={report}
             inherited={{ setup: name, own: file.own_share }}
-            disabled={busy}
             onChange={(share, machines) =>
-              void send({ kind: "share_file", ...target, share, machines })
+              send({ kind: "share_file", ...target, share, machines })
             }
           />
         </span>
@@ -225,9 +223,8 @@ export function FileSync({
               label={t("share.modeFor", { name: file.path })}
               value={file.own_mode}
               inherited={{ setup: name, mode: setup.mode }}
-              disabled={busy}
               onChange={(mode) =>
-                void send({ kind: "set_file_mode", ...target, mode })
+                send({ kind: "set_file_mode", ...target, mode })
               }
             />
           </span>

@@ -111,7 +111,7 @@ export default function AgentsPage() {
           {t("status.loading")}
         </div>
       ) : profile ? (
-        <ProfileDetail setupId={profile} />
+        <ProfileDetail key={profile} setupId={profile} />
       ) : (
         <AgentDetail />
       )}

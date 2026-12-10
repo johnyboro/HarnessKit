@@ -58,6 +58,7 @@ const report: SyncReport = {
       setup: "opencode",
       path: "agents/review.md",
       absolute: "/home/u/.config/opencode/agents/review.md",
+      size: 12,
       own_share: false,
       share: { kind: "all" },
       own_mode: null,
@@ -83,20 +84,23 @@ const report: SyncReport = {
   peers: [],
 };
 
+const pick = (control: string, option: string) => {
+  fireEvent.click(screen.getByRole("combobox", { name: control }));
+  fireEvent.click(screen.getByRole("option", { name: option }));
+};
+
 const sent = () => transport.mock.calls.map((call) => call[1].request);
 
 describe("sharing a setup and its agents", () => {
   beforeEach(() => {
     transport.mockReset().mockResolvedValue(report);
-    useSyncStore.setState({ report, busy: false, error: undefined });
+    useSyncStore.setState({ report, error: undefined });
   });
 
   it("shares one agent with selected machines", async () => {
     render(<SetupPanel setupId="opencode" />);
     fireEvent.click(screen.getByRole("button", { name: /review/ }));
-    fireEvent.change(screen.getByLabelText("Share agents/review.md with"), {
-      target: { value: "selected" },
-    });
+    pick("Share agents/review.md with", "Selected machines");
     expect(transport).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText("MiniPC"));
     await waitFor(() =>
@@ -113,9 +117,7 @@ describe("sharing a setup and its agents", () => {
   it("blocks a skill for one agent", async () => {
     render(<SetupPanel setupId="opencode" />);
     fireEvent.click(screen.getByRole("button", { name: /review/ }));
-    fireEvent.change(screen.getByLabelText("Access to deploy"), {
-      target: { value: "deny" },
-    });
+    pick("Access to deploy", "Block");
     await waitFor(() =>
       expect(sent()).toContainEqual({
         kind: "set_access",
@@ -131,12 +133,33 @@ describe("sharing a setup and its agents", () => {
   it("asks before it stops sharing a setup", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<SetupPanel setupId="opencode" />);
-    fireEvent.change(screen.getByLabelText("Share OpenCode with"), {
-      target: { value: "local" },
-    });
+    pick("Share OpenCode with", "This machine only");
     expect(confirm).toHaveBeenCalled();
     expect(transport).not.toHaveBeenCalled();
     confirm.mockRestore();
+  });
+
+  it("shows the new choice and that it is saving", async () => {
+    let answer: (value: SyncReport) => void = () => {};
+    transport.mockReturnValue(
+      new Promise<SyncReport>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    render(<SetupPanel setupId="opencode" />);
+    pick("Sync mode for OpenCode", "Auto");
+    const mode = screen.getByRole("combobox", {
+      name: "Sync mode for OpenCode",
+    });
+    expect(mode).toHaveTextContent("Auto");
+    expect(mode).toBeDisabled();
+    expect(screen.getByText("Saving…")).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Share OpenCode with" }),
+    ).toBeEnabled();
+    await waitFor(() => expect(transport).toHaveBeenCalled());
+    answer(report);
+    await waitFor(() => expect(mode).toBeEnabled());
   });
 
   it("treats only untouched bundled skills as built in", () => {

@@ -274,11 +274,25 @@ impl LibraryManifest {
 /// The metadata reader never checks out files from an incoming revision.
 pub struct Library {
     data_dir: PathBuf,
+    /// Leave the remote alone, for work someone is waiting on.
+    offline: bool,
 }
 
 impl Library {
     pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir }
+        Self {
+            data_dir,
+            offline: false,
+        }
+    }
+
+    /// This library without its remote: changes stay local until something
+    /// calls [`Library::refresh`].
+    pub(super) fn offline(&self) -> Self {
+        Self {
+            data_dir: self.data_dir.clone(),
+            offline: true,
+        }
     }
 
     pub fn setup(&self, home: &Path, setup: LibrarySetup) -> Result<EnvironmentOverview> {
@@ -655,8 +669,16 @@ impl Library {
     /// Fetch and accept a validated fast-forward of the currently tracked branch.
     /// Keep the previous accepted revision if fetch or validation fails.
     pub fn refresh(&self) -> Result<LibrarySnapshot> {
-        let _lock = self.lock()?;
-        self.refresh_locked()
+        // The network is slow, so the library is locked only while merging.
+        let Some(before) = self.fetch()? else {
+            return self.status();
+        };
+        {
+            let _lock = self.lock()?;
+            self.integrate(before)?;
+        }
+        self.push()?;
+        self.status()
     }
 
     /// The newest revision available: the remote's when reachable, otherwise
@@ -686,44 +708,61 @@ impl Library {
 
     /// Merge what the remote has and send it what it lacks.
     pub(super) fn refresh_locked(&self) -> Result<LibrarySnapshot> {
+        let Some(before) = self.fetch()? else {
+            return self.status();
+        };
+        self.integrate(before)?;
+        self.push()?;
+        self.status()
+    }
+
+    /// Download what the remote has. `None` when there is no remote to use,
+    /// otherwise what its branch pointed at before.
+    fn fetch(&self) -> Result<Option<Option<String>>> {
         let dir = self.checkout();
         read_snapshot(&dir, "HEAD")?;
-        if self.remote().is_none() {
-            return self.status();
+        if self.offline || self.remote().is_none() {
+            return Ok(None);
         }
         let hooks = format!("core.hooksPath={}/disabled-hooks", self.data_dir.display());
         let tracking = format!("refs/remotes/origin/{}", self.remote_branch()?);
-        let tracked = || git::run(Some(&dir), &["rev-parse", "--verify", "--quiet", &tracking]);
-        let before = tracked().ok();
+        let before = git::run(Some(&dir), &["rev-parse", "--verify", "--quiet", &tracking]).ok();
         git::run(Some(&dir), &["-c", &hooks, "fetch", "--no-tags", "origin"]).map_err(|_| {
             anyhow::anyhow!(
                 "Could not fetch the library; the last accepted revision is still available"
             )
         })?;
-        if let Ok(after) = tracked() {
-            // Someone rewound the remote. Pushing would silently undo that.
-            if let Some(before) = before
-                && git::run(
-                    Some(&dir),
-                    &["merge-base", "--is-ancestor", &before, &after],
-                )
-                .is_err()
-            {
-                let _ = git::run(Some(&dir), &["update-ref", &tracking, &before]);
-                anyhow::bail!(
-                    "The remote history was rewritten; refusing to replace the accepted revision"
-                );
-            }
-            merge::integrate(&dir, &tracking)?;
+        Ok(Some(before))
+    }
+
+    fn integrate(&self, before: Option<String>) -> Result<()> {
+        let dir = self.checkout();
+        let tracking = format!("refs/remotes/origin/{}", self.remote_branch()?);
+        let Ok(after) = git::run(Some(&dir), &["rev-parse", "--verify", "--quiet", &tracking])
+        else {
+            return Ok(());
+        };
+        // Someone rewound the remote. Pushing would silently undo that.
+        if let Some(before) = before
+            && git::run(
+                Some(&dir),
+                &["merge-base", "--is-ancestor", &before, &after],
+            )
+            .is_err()
+        {
+            let _ = git::run(Some(&dir), &["update-ref", &tracking, &before]);
+            anyhow::bail!(
+                "The remote history was rewritten; refusing to replace the accepted revision"
+            );
         }
-        self.push()?;
-        self.status()
+        merge::integrate(&dir, &tracking)?;
+        Ok(())
     }
 
     /// Send local commits to the remote, if there is one. A failure leaves them
     /// local; the next pass tries again.
-    fn push(&self) -> Result<()> {
-        if self.remote().is_none() {
+    pub(super) fn push(&self) -> Result<()> {
+        if self.offline || self.remote().is_none() {
             return Ok(());
         }
         let dir = self.checkout();
@@ -777,8 +816,10 @@ impl Library {
     }
 
     pub fn import_bundle(&self, bundle: &[u8]) -> Result<String> {
-        let _lock = self.lock()?;
-        merge::import(&self.checkout(), bundle)?;
+        {
+            let _lock = self.lock()?;
+            merge::import(&self.checkout(), bundle)?;
+        }
         self.push()?;
         Ok(self.status()?.revision)
     }
@@ -836,7 +877,7 @@ impl Library {
             match FileExt::try_lock_exclusive(&file) {
                 Ok(()) => return Ok(file),
                 Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(50));
+                    std::thread::sleep(Duration::from_millis(10));
                 }
                 Err(error) => return Err(error).context("Library is busy"),
             }

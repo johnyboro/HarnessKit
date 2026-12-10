@@ -22,6 +22,7 @@ export type SyncFile = {
   setup: string;
   path: string;
   absolute: string | null;
+  size: number;
   own_share: boolean;
   share: Share;
   own_mode: Mode | null;

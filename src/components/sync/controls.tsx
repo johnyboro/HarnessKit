@@ -1,9 +1,10 @@
+import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Dropdown } from "@/components/ui/dropdown";
+import { useSaving } from "@/hooks/use-saving";
 import { MODES, type Mode, type Share, type SyncReport } from "@/lib/sync";
 
-export const field =
-  "rounded-lg border border-border bg-background px-2 py-1 text-xs disabled:opacity-50";
 export const button =
   "rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50";
 export const primary =
@@ -46,6 +47,32 @@ export function StatusChip({ status }: { status: string }) {
   );
 }
 
+/** Space that is kept while the library is read for the first time. */
+export function SyncLoading() {
+  const { t } = useTranslation("environments");
+  return (
+    <p
+      role="status"
+      className="flex items-center gap-2 rounded-lg border border-border p-3.5 text-xs text-muted-foreground"
+    >
+      <Loader2 size={14} aria-hidden="true" className="animate-spin" />
+      {t("share.loading")}
+    </p>
+  );
+}
+
+function Saving() {
+  const { t } = useTranslation("environments");
+  return (
+    <span role="status" className="text-[11px] text-muted-foreground">
+      {t("share.saving")}
+    </span>
+  );
+}
+
+/** Changes are shown at once; return the request to say it is still going. */
+type Change<T> = (value: T) => unknown;
+
 export function ModeSelect({
   label,
   value,
@@ -58,36 +85,47 @@ export function ModeSelect({
   /** When set, an extra choice follows this setup's mode. */
   inherited?: { setup: string; mode: Mode };
   disabled?: boolean;
-  onChange: (mode: Mode | null) => void;
+  onChange: Change<Mode | null>;
 }) {
   const { t } = useTranslation("environments");
+  const [saving, track] = useSaving<Mode | null>();
+  const shown = saving ? saving.value : value;
+  const options = [
+    ...(inherited
+      ? [
+          {
+            value: "",
+            label: t("share.sameAs", {
+              setup: inherited.setup,
+              value: t(`share.mode.${inherited.mode}`),
+            }),
+          },
+        ]
+      : []),
+    ...(value === "untracked"
+      ? [{ value: "untracked", label: t("share.mode.untracked") }]
+      : []),
+    ...MODES.map((mode) => ({ value: mode, label: t(`share.mode.${mode}`) })),
+  ];
   return (
-    <select
-      className={field}
-      aria-label={label}
-      value={value ?? ""}
-      disabled={disabled}
-      onChange={(event) => onChange((event.target.value || null) as Mode)}
-    >
-      {inherited && (
-        <option value="">
-          {t("share.sameAs", {
-            setup: inherited.setup,
-            value: t(`share.mode.${inherited.mode}`),
-          })}
-        </option>
-      )}
-      {value === "untracked" && (
-        <option value="untracked">{t("share.mode.untracked")}</option>
-      )}
-      {MODES.map((mode) => (
-        <option key={mode} value={mode}>
-          {t(`share.mode.${mode}`)}
-        </option>
-      ))}
-    </select>
+    <span className="inline-flex items-center gap-2">
+      <Dropdown
+        label={label}
+        value={shown ?? ""}
+        options={options}
+        disabled={disabled}
+        saving={!!saving}
+        onChange={(next) => {
+          const mode = (next || null) as Mode | null;
+          track(mode, onChange(mode));
+        }}
+      />
+      {saving && <Saving />}
+    </span>
   );
 }
+
+type Choice = { kind: Share["kind"] | null; machines: string[] };
 
 /** Who gets something: every machine, some of them, or only this one. */
 export function ShareSelect({
@@ -95,7 +133,6 @@ export function ShareSelect({
   share,
   report,
   inherited,
-  disabled,
   onChange,
 }: {
   label: string;
@@ -103,52 +140,60 @@ export function ShareSelect({
   report: SyncReport;
   /** When set, an extra choice follows the setup; `own` says if it is off. */
   inherited?: { setup: string; own: boolean };
-  disabled?: boolean;
-  onChange: (kind: Share["kind"] | null, machines: string[]) => void;
+  onChange: (kind: Share["kind"] | null, machines: string[]) => unknown;
 }) {
   const { t } = useTranslation("environments");
   // Choosing "selected" does nothing until the machines are ticked.
   const [choosing, setChoosing] = useState(false);
-  const follows = inherited && !inherited.own;
-  const kind = choosing ? "selected" : follows ? "" : share.kind;
-  const chosen =
-    share.kind === "selected"
+  const [saving, track] = useSaving<Choice>();
+  const current = inherited && !inherited.own ? null : share.kind;
+  const kind = saving ? saving.value.kind : choosing ? "selected" : current;
+  const chosen = saving
+    ? saving.value.machines
+    : share.kind === "selected"
       ? (share.machines ?? [])
       : report.machine
         ? [report.machine]
         : [];
+  const change = (next: Share["kind"] | null, machines: string[]) =>
+    track({ kind: next, machines }, onChange(next, machines));
+  const options = [
+    ...(inherited
+      ? [
+          {
+            value: "",
+            label: t("share.followSetup", { setup: inherited.setup }),
+          },
+        ]
+      : []),
+    { value: "all", label: t("share.all") },
+    { value: "selected", label: t("share.selected") },
+    { value: "local", label: t("share.local") },
+  ];
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <select
-        className={field}
-        aria-label={label}
-        value={kind}
-        disabled={disabled}
-        onChange={(event) => {
-          const next = event.target.value as Share["kind"] | "";
+      <Dropdown
+        label={label}
+        value={kind ?? ""}
+        options={options}
+        saving={!!saving}
+        onChange={(value) => {
+          const next = value as Share["kind"] | "";
           if (next === "selected") {
             setChoosing(true);
             return;
           }
           setChoosing(false);
-          onChange(next || null, []);
+          change(next || null, []);
         }}
-      >
-        {inherited && (
-          <option value="">
-            {t("share.followSetup", { setup: inherited.setup })}
-          </option>
-        )}
-        <option value="all">{t("share.all")}</option>
-        <option value="selected">{t("share.selected")}</option>
-        <option value="local">{t("share.local")}</option>
-      </select>
+      />
       {kind === "selected" &&
         report.machines.map((machine) => (
           <label key={machine.id} className="flex items-center gap-1 text-xs">
             <input
               type="checkbox"
-              disabled={disabled}
+              className="accent-primary"
+              disabled={!!saving}
               checked={!choosing && chosen.includes(machine.id)}
               onChange={(event) => {
                 const start = choosing ? [] : chosen;
@@ -157,12 +202,13 @@ export function ShareSelect({
                   : start.filter((id) => id !== machine.id);
                 if (next.length === 0) return;
                 setChoosing(false);
-                onChange("selected", next);
+                change("selected", next);
               }}
             />
             {machine.name}
           </label>
         ))}
+      {saving && <Saving />}
     </span>
   );
 }

@@ -1,4 +1,6 @@
+import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useSaving } from "@/hooks/use-saving";
 import {
   type Candidate,
   type SyncItem,
@@ -14,7 +16,7 @@ const isTracked = (item: SyncItem | Candidate): item is SyncItem =>
 /** One skill or MCP server: where it stands and what can be done about it. */
 export function ItemSync({ item }: { item: SyncItem | Candidate }) {
   const { t } = useTranslation("environments");
-  const busy = useSyncStore((s) => s.busy);
+  const [saving, track] = useSaving<string>();
   const send = useSyncStore((s) => s.send);
 
   const action = (
@@ -24,8 +26,8 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
   ) => (
     <button
       type="button"
-      className={main ? primary : button}
-      disabled={busy}
+      className={`${main ? primary : button} inline-flex items-center gap-1.5`}
+      disabled={!!saving}
       onClick={() => {
         const question =
           kind === "delete"
@@ -34,13 +36,19 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
               ? t("share.confirmUntrack", { name: item.name })
               : undefined;
         if (question && !window.confirm(question)) return;
-        void send(
-          kind === "track"
-            ? { kind, keys: [item.key] }
-            : { kind, key: item.key },
+        track(
+          kind,
+          send(
+            kind === "track"
+              ? { kind, keys: [item.key] }
+              : { kind, key: item.key },
+          ),
         );
       }}
     >
+      {saving?.value === kind && (
+        <Loader2 size={12} aria-hidden="true" className="animate-spin" />
+      )}
       {label}
     </button>
   );
@@ -104,9 +112,9 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
             <ModeSelect
               label={t("share.modeFor", { name: item.name })}
               value={item.mode}
-              disabled={busy}
+              disabled={!!saving}
               onChange={(mode) =>
-                void send({ kind: "set_mode", key: item.key, mode })
+                send({ kind: "set_mode", key: item.key, mode })
               }
             />
             {action("untrack", t("share.stop"))}
@@ -125,7 +133,7 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
 export function ItemList({ items }: { items: (SyncItem | Candidate)[] }) {
   const { t } = useTranslation("environments");
   return (
-    <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+    <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
       {items.map((item) => (
         <li
           key={item.key}

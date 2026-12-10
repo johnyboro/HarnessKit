@@ -1,4 +1,7 @@
+import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Dropdown } from "@/components/ui/dropdown";
+import { useSaving } from "@/hooks/use-saving";
 import type { Access, AgentRules, SyncReport } from "@/lib/sync";
 import { useSyncStore } from "@/stores/sync-store";
 
@@ -23,6 +26,63 @@ function available(
   return [...names].sort();
 }
 
+function AccessControl({
+  label,
+  codex,
+  value,
+  fallback,
+  onChange,
+}: {
+  label: string;
+  /** Codex can only switch a skill off. */
+  codex: boolean;
+  value: string;
+  fallback: Access;
+  onChange: (access: string) => Promise<unknown>;
+}) {
+  const { t } = useTranslation("environments");
+  const [saving, track] = useSaving<string>();
+  const shown = saving ? saving.value : value;
+  const change = (access: string) => track(access, onChange(access));
+  if (codex) {
+    return (
+      <span className="flex items-center gap-1.5">
+        {saving && (
+          <Loader2 size={12} aria-hidden="true" className="animate-spin" />
+        )}
+        <input
+          type="checkbox"
+          className="accent-primary"
+          aria-label={label}
+          disabled={!!saving}
+          checked={shown !== "deny"}
+          onChange={(event) => change(event.target.checked ? "" : "deny")}
+        />
+      </span>
+    );
+  }
+  return (
+    <Dropdown
+      label={label}
+      value={shown}
+      saving={!!saving}
+      options={[
+        {
+          value: "",
+          label: t("share.access.default", {
+            value: t(`share.access.${fallback}`),
+          }),
+        },
+        ...(["allow", "ask", "deny"] as const).map((access) => ({
+          value: access,
+          label: t(`share.access.${access}`),
+        })),
+      ]}
+      onChange={change}
+    />
+  );
+}
+
 /** What one agent may use, written to the agent's own file. */
 export function AccessEditor({
   agent,
@@ -32,11 +92,10 @@ export function AccessEditor({
   report: SyncReport;
 }) {
   const { t } = useTranslation("environments");
-  const busy = useSyncStore((s) => s.busy);
   const send = useSyncStore((s) => s.send);
   const codex = agent.setup === "codex";
   const set = (target: "skill" | "mcp", name: string, access: string) =>
-    void send({
+    send({
       kind: "set_access",
       setup: agent.setup,
       path: agent.path,
@@ -58,43 +117,20 @@ export function AccessEditor({
             {t("share.access.none")}
           </p>
         ) : (
-          <ul className="max-h-56 overflow-y-auto">
+          <ul className="max-h-56 space-y-0.5 overflow-y-auto">
             {names.map((name) => (
               <li
                 key={name}
                 className="flex items-center justify-between gap-3 py-0.5 text-xs"
               >
                 <span className="min-w-0 truncate">{name}</span>
-                {codex ? (
-                  <input
-                    type="checkbox"
-                    aria-label={t("share.access.for", { name })}
-                    disabled={busy}
-                    checked={rules[name] !== "deny"}
-                    onChange={(event) =>
-                      set(target, name, event.target.checked ? "" : "deny")
-                    }
-                  />
-                ) : (
-                  <select
-                    className="rounded border border-border bg-background px-1 py-0.5 text-xs"
-                    aria-label={t("share.access.for", { name })}
-                    disabled={busy}
-                    value={rules[name] ?? ""}
-                    onChange={(event) => set(target, name, event.target.value)}
-                  >
-                    <option value="">
-                      {t("share.access.default", {
-                        value: t(`share.access.${rules["*"] ?? "allow"}`),
-                      })}
-                    </option>
-                    {(["allow", "ask", "deny"] as const).map((access) => (
-                      <option key={access} value={access}>
-                        {t(`share.access.${access}`)}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                <AccessControl
+                  label={t("share.access.for", { name })}
+                  codex={codex}
+                  value={rules[name] ?? ""}
+                  fallback={rules["*"] ?? "allow"}
+                  onChange={(access) => set(target, name, access)}
+                />
               </li>
             ))}
           </ul>
