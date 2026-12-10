@@ -225,6 +225,8 @@ pub enum DocumentStatus {
     MissingDocument,
     /// The file exists but holds only machine-specific values.
     NothingToShare,
+    /// Shared with other machines, not this one.
+    NotHere,
     Current,
     ReadyToApply,
     NeedsTrust,
@@ -458,11 +460,13 @@ impl Library {
             .context("Document is not tracked by this profile")?
             .or(definition.policy)
             .unwrap_or(snapshot.manifest.default_policy);
+        let setup_id = super::setups::setup_id(definition.harness, &definition.name);
         let local_mode = self
             .bindings()?
             .get(&profile)
             .filter(|binding| binding.library == snapshot.manifest.id)
-            .and_then(|binding| binding.modes.get(relative).copied());
+            .and_then(|binding| binding.modes.get(relative).copied())
+            .or(self.setup_mode(&setup_id)?);
         let policy = local_mode.unwrap_or(shared_policy);
         // Only a mode chosen on this machine skips confirmation: a change in the
         // shared library can never grant itself that.
@@ -499,6 +503,14 @@ impl Library {
             policy,
         };
         if policy == SyncPolicy::Untracked {
+            return Ok(report);
+        }
+        if !super::merge::shared_state(&self.checkout(), &report.revision)?.file_includes(
+            &setup_id,
+            relative,
+            identity.id,
+        ) {
+            report.status = DocumentStatus::NotHere;
             return Ok(report);
         }
         ensure!(

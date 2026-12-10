@@ -34,6 +34,7 @@ semver = "1"
 fs2 = "0.4"
 zip = { workspace = true }
 sha2 = { workspace = true }
+md-5 = "0.10"
 
 [dev-dependencies]
 serial_test = "3"

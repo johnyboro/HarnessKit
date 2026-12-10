@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
+use uuid::Uuid;
 
 pub(super) const MANIFEST: &str = "harnesskit.json";
 pub(super) const STATE: &str = "state.json";
@@ -28,9 +29,52 @@ const INCOMING: &str = "refs/hk/incoming";
 pub struct SharedState {
     #[serde(default)]
     pub items: BTreeMap<String, SharedItem>,
+    /// Setups (a harness, or one Hermes profile) that are shared, and with whom.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub setups: BTreeMap<String, Audience>,
+    /// Files (agents, instructions, settings) shared differently from their setup.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, Audience>,
+    /// Items and files someone chose to keep to one machine.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub excluded: BTreeMap<String, bool>,
+    /// Deleted skills, with the content hash that was deleted.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deleted: BTreeMap<String, String>,
     /// Content that lost a merge, by unit path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub discarded: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// The machines something is shared with; no list means all of them.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Audience {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machines: Option<BTreeSet<Uuid>>,
+}
+
+impl Audience {
+    pub fn includes(&self, machine: Uuid) -> bool {
+        self.machines
+            .as_ref()
+            .is_none_or(|machines| machines.contains(&machine))
+    }
+}
+
+impl SharedState {
+    pub fn setup_includes(&self, setup: &str, machine: Uuid) -> bool {
+        self.setups
+            .get(setup)
+            .is_none_or(|audience| audience.includes(machine))
+    }
+
+    /// A file follows its setup unless it was shared differently.
+    pub fn file_includes(&self, setup: &str, path: &str, machine: Uuid) -> bool {
+        match self.files.get(&format!("{setup}:{path}")) {
+            Some(audience) => audience.includes(machine),
+            None => self.setup_includes(setup, machine),
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -295,7 +339,8 @@ fn merge_json(base: Option<&Value>, ours: Option<&Value>, theirs: Option<&Value>
 
 fn is_empty(dir: &Path, revision: &str) -> Result<bool> {
     let snapshot = read_snapshot(dir, revision)?;
-    Ok(snapshot.manifest.profiles.is_empty() && shared_state(dir, revision)?.items.is_empty())
+    let state = shared_state(dir, revision)?;
+    Ok(snapshot.manifest.profiles.is_empty() && state.items.is_empty() && state.setups.is_empty())
 }
 
 /// Bring `theirs` into the accepted history. `theirs` must be a commit that is

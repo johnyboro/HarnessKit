@@ -6,6 +6,7 @@ import { BulkInstallDialog } from "@/components/extensions/bulk-install-dialog";
 import { ExtensionDetail } from "@/components/extensions/extension-detail";
 import { ExtensionFilters } from "@/components/extensions/extension-filters";
 import { ExtensionTable } from "@/components/extensions/extension-table";
+import { PendingItems } from "@/components/sync/item-sync";
 import { useScope } from "@/hooks/use-scope";
 import { useAgentStore } from "@/stores/agent-store";
 import { inScope } from "@/stores/extension-helpers";
@@ -16,11 +17,13 @@ import {
   scopesEqual,
   useScopeStore,
 } from "@/stores/scope-store";
+import { useSyncStore } from "@/stores/sync-store";
 import { toast } from "@/stores/toast-store";
 
 export default function ExtensionsPage() {
   const { t } = useTranslation("extensions");
   const { t: tc } = useTranslation("common");
+  const { t: te } = useTranslation("environments");
   const hydrated = useScopeStore((s) => s.hydrated);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -136,6 +139,13 @@ export default function ExtensionsPage() {
       ),
     ).length;
   }, [updateStatuses, grouped]);
+  const syncReport = useSyncStore((s) => s.report);
+  const showBuiltin = useSyncStore((s) => s.showBuiltin);
+  const setShowBuiltin = useSyncStore((s) => s.setShowBuiltin);
+  const loadSync = useSyncStore((s) => s.load);
+  useEffect(() => {
+    void loadSync();
+  }, [loadSync]);
   const data = useExtensionStore((s) => s.filtered());
   // Over every group, not the filtered view: a row selected before a filter
   // hid it is still selected (batch enable/disable reads the same set).
@@ -285,6 +295,20 @@ export default function ExtensionsPage() {
           )}
         </div>
         <ExtensionFilters />
+        {syncReport &&
+          [...syncReport.items, ...syncReport.untracked].some(
+            (item) => item.builtin === "unchanged",
+          ) && (
+            <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={showBuiltin}
+                onChange={(event) => setShowBuiltin(event.target.checked)}
+              />
+              {te("share.showBuiltin")}
+            </label>
+          )}
+        {syncReport && <PendingItems report={syncReport} />}
       </div>
 
       {/* Scrollable content */}

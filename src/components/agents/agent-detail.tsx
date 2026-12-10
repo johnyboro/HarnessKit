@@ -17,6 +17,7 @@ import { useExtensionStore } from "@/stores/extension-store";
 import { ConfigSection } from "./config-section";
 import { ExtensionsSummaryCard } from "./extensions-summary-card";
 import { SectionAnchorRail } from "./section-anchor-rail";
+import { SetupPanel } from "./setup-panel";
 
 export function AgentDetail() {
   const { t } = useTranslation("agents");
@@ -222,6 +223,13 @@ export function AgentDetail() {
             </button>
           </div>
         </div>
+      )}
+
+      {scope.type !== "project" && (
+        <SetupPanel
+          setupId={agent.name}
+          listed={new Set(agent.config_files.map((file) => file.path))}
+        />
       )}
 
       {isProjectScopeEmpty ? (

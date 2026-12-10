@@ -4,8 +4,10 @@
 //! for skills, its files. Every machine decides for itself how much of that to
 //! follow, through a per-item mode, and may override on/off locally.
 
+use super::builtin;
 use super::library::SyncPolicy;
 use super::merge::{self, FileWrite, SharedItem, SharedState};
+use super::setups::{self, FileView, SetupView, Share, ShareKind};
 use super::{EnvironmentIdentity, Harness, Library, NodeRegistry, native_file::save_state};
 use crate::adapter::AgentAdapter;
 use crate::models::{ConfigScope, Extension, ExtensionKind};
@@ -14,14 +16,20 @@ use crate::{manager, scanner};
 use anyhow::{Context, Result, ensure};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use uuid::Uuid;
 
 const LOCAL: &str = "items.json";
+/// The background pass and requests from the page edit the same lists, so only
+/// one of them runs at a time.
+static SYNCING: Mutex<()> = Mutex::new(());
 const MAX_FILES: usize = 200;
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 const MAX_SKILL: u64 = 8 * 1024 * 1024;
+/// More skills than this vanishing at once looks like an accident, not a choice.
+const MAX_DELETIONS: usize = 3;
 
 /// The running HarnessKit instance whose extensions are being synced.
 pub struct Host<'a> {
@@ -33,8 +41,35 @@ pub struct Host<'a> {
 struct Local {
     #[serde(default)]
     default_mode: SyncPolicy,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    setups: BTreeMap<String, LocalSetup>,
     #[serde(default)]
     items: BTreeMap<String, LocalItem>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct LocalSetup {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<SyncPolicy>,
+}
+
+impl Local {
+    /// What a setup does when no mode was chosen for it. A named Hermes profile
+    /// always asks first: it may be a different agent under the same name.
+    fn fallback_mode(&self, setup: &str) -> SyncPolicy {
+        if setup.contains('@') {
+            SyncPolicy::Manual
+        } else {
+            self.default_mode
+        }
+    }
+
+    fn setup_mode(&self, setup: &str) -> SyncPolicy {
+        self.setups
+            .get(setup)
+            .and_then(|setup| setup.mode)
+            .unwrap_or_else(|| self.fallback_mode(setup))
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -84,6 +119,46 @@ pub enum ItemRequest {
         url: Option<String>,
         branch: Option<String>,
     },
+    /// Who gets a setup.
+    ShareSetup {
+        setup: String,
+        share: ShareKind,
+        #[serde(default)]
+        machines: BTreeSet<Uuid>,
+    },
+    /// Who gets one file; no `share` means "same as its setup".
+    ShareFile {
+        setup: String,
+        path: String,
+        #[serde(default)]
+        share: Option<ShareKind>,
+        #[serde(default)]
+        machines: BTreeSet<Uuid>,
+    },
+    SetSetupMode {
+        setup: String,
+        mode: SyncPolicy,
+    },
+    /// No `mode` means "same as its setup".
+    SetFileMode {
+        setup: String,
+        path: String,
+        #[serde(default)]
+        mode: Option<SyncPolicy>,
+    },
+    /// Delete a skill here and for every machine that shares it.
+    Delete {
+        key: String,
+    },
+    /// Allow or block a skill or MCP server for one agent file.
+    SetAccess {
+        setup: String,
+        path: String,
+        target: super::agent_rules::AccessKind,
+        name: String,
+        #[serde(default)]
+        access: Option<super::agent_rules::Access>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -99,14 +174,29 @@ pub struct ItemView {
     pub shared_enabled: bool,
     pub local_override: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub builtin: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
+/// Something installed here that is not in the library.
 #[derive(Debug, Serialize)]
 pub struct Candidate {
     pub key: String,
     pub kind: String,
     pub agent: String,
+    pub name: String,
+    /// `new`, or `deleted_elsewhere` when another machine deleted this skill.
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub builtin: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Machine {
+    pub id: Uuid,
     pub name: String,
 }
 
@@ -117,6 +207,26 @@ pub struct ItemsReport {
     pub default_mode: SyncPolicy,
     pub remote: Option<String>,
     pub revision: String,
+    /// This machine's ID.
+    pub machine: Option<Uuid>,
+    pub machines: Vec<Machine>,
+    pub setups: Vec<SetupView>,
+    pub files: Vec<FileView>,
+    pub agents: Vec<super::agent_rules::AgentRules>,
+}
+
+/// Another machine can deliver changes while a list is being edited; start the
+/// edit again on top of them.
+fn retry<T>(mut work: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut attempts = 0;
+    loop {
+        match work() {
+            Err(error) if attempts < 5 && format!("{error:#}").contains("Library changed") => {
+                attempts += 1;
+            }
+            result => return result,
+        }
+    }
 }
 
 fn valid_part(part: &str) -> bool {
@@ -148,13 +258,86 @@ fn in_shared_folder(skills_dir: &Path) -> bool {
     skills_dir.ends_with(Path::new(".agents").join("skills"))
 }
 
+/// One skill or MCP server present on this machine.
+struct Installed {
+    /// A skill's folder.
+    dir: Option<PathBuf>,
+    enabled: bool,
+    /// HarnessKit's row, when it manages this one.
+    id: Option<String>,
+    builtin: Option<&'static str>,
+}
+
+fn builtin_state(
+    manifests: &mut BTreeMap<PathBuf, BTreeMap<String, String>>,
+    skills: &[PathBuf],
+    name: &str,
+    dir: &Path,
+) -> Option<&'static str> {
+    let root = skills.iter().find(|root| dir.starts_with(root))?;
+    let original = manifests
+        .entry(root.clone())
+        .or_insert_with(|| builtin::manifest(root))
+        .get(name)?;
+    Some(builtin::state(dir, original))
+}
+
+/// Skills under one folder, including those grouped into category folders.
+fn find_skills(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if !path.is_dir() || name.to_str().is_none_or(|name| name.starts_with('.')) {
+            continue;
+        }
+        if path.join("SKILL.md").is_file() || path.join("SKILL.md.disabled").is_file() {
+            found.push(path);
+        } else if depth > 0 {
+            find_skills(&path, depth - 1, found);
+        }
+    }
+}
+
+/// The name a skill declares, falling back to its folder's.
+fn declared_name(dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(dir.join("SKILL.md"))
+        .or_else(|_| fs::read_to_string(dir.join("SKILL.md.disabled")))
+        .unwrap_or_default();
+    text.lines()
+        .take(30)
+        .find_map(|line| line.strip_prefix("name:"))
+        .map(|name| name.trim().trim_matches(['"', '\'']).to_owned())
+        .filter(|name| !name.is_empty())
+        .or_else(|| dir.file_name()?.to_str().map(str::to_owned))
+}
+
+/// The skills folder of each named Hermes profile.
+fn hermes_profiles() -> BTreeMap<String, PathBuf> {
+    setups::local_roots()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(id, _)| id.contains('@'))
+        .map(|(id, root)| (id, root.path.join("skills")))
+        .collect()
+}
+
 /// Global skills and MCP servers installed here, by item key.
-fn installed(host: &Host<'_>) -> Result<BTreeMap<String, Extension>> {
-    let store = host.store.lock();
-    let projects = store.list_project_tuples();
-    store.sync_scan(&scanner::scan_all(host.adapters, &projects))?;
+fn installed(host: &Host<'_>) -> Result<BTreeMap<String, Installed>> {
+    let rows = {
+        let store = host.store.lock();
+        let projects = store.list_project_tuples();
+        store.sync_scan(&scanner::scan_all(host.adapters, &projects))?;
+        store.list_extensions(None, None)?
+    };
+    let hermes: Vec<PathBuf> = host
+        .adapters
+        .iter()
+        .filter(|adapter| adapter.name() == "hermes")
+        .flat_map(|adapter| adapter.skill_dirs())
+        .collect();
+    let mut manifests = BTreeMap::new();
     let mut found = BTreeMap::new();
-    for row in store.list_extensions(None, None)? {
+    for row in rows {
         let kind = match row.kind {
             ExtensionKind::Skill => "skill",
             ExtensionKind::Mcp => "mcp",
@@ -163,28 +346,58 @@ fn installed(host: &Host<'_>) -> Result<BTreeMap<String, Extension>> {
         if !matches!(row.scope, ConfigScope::Global) || !valid_part(&row.name) {
             continue;
         }
-        if kind == "skill" {
-            let Some(dir) = skill_dir(&row) else {
-                continue;
-            };
+        let dir = (kind == "skill").then(|| skill_dir(&row)).flatten();
+        if kind == "skill" && dir.is_none() {
+            continue;
+        }
+        let entry = |builtin| Installed {
+            dir: dir.clone(),
+            enabled: row.enabled,
+            id: Some(row.id.clone()),
+            builtin,
+        };
+        if let Some(dir) = &dir {
             // The entry may itself be a link to a folder kept elsewhere.
-            let real = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-            if [&dir, &real]
+            let real = fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+            if [dir, &real]
                 .iter()
                 .any(|path| path.parent().is_some_and(in_shared_folder))
             {
                 found
                     .entry(format!("skill/{SHARED}/{}", row.name))
-                    .or_insert_with(|| row.clone());
+                    .or_insert_with(|| entry(None));
                 continue;
             }
         }
         for agent in &row.agents {
             if valid_part(agent) {
+                let builtin = dir
+                    .as_deref()
+                    .filter(|_| agent == "hermes")
+                    .and_then(|dir| builtin_state(&mut manifests, &hermes, &row.name, dir));
                 found
                     .entry(format!("{kind}/{agent}/{}", row.name))
-                    .or_insert_with(|| row.clone());
+                    .or_insert_with(|| entry(builtin));
             }
+        }
+    }
+    for (setup, skills) in hermes_profiles() {
+        let mut dirs = Vec::new();
+        find_skills(&skills, 2, &mut dirs);
+        for dir in dirs {
+            let Some(name) = declared_name(&dir).filter(|name| valid_part(name)) else {
+                continue;
+            };
+            let builtin = builtin_state(&mut manifests, std::slice::from_ref(&skills), &name, &dir);
+            found.insert(
+                format!("skill/{setup}/{name}"),
+                Installed {
+                    enabled: dir.join("SKILL.md").is_file(),
+                    dir: Some(dir),
+                    id: None,
+                    builtin,
+                },
+            );
         }
     }
     Ok(found)
@@ -307,7 +520,11 @@ struct Cycle<'a> {
     dir: PathBuf,
     local: Local,
     shared: SharedState,
-    rows: BTreeMap<String, Extension>,
+    rows: BTreeMap<String, Installed>,
+    machine: Uuid,
+    /// Hermes profiles present here, with their skills folders.
+    profiles: BTreeMap<String, PathBuf>,
+    deletions: usize,
     changed: bool,
 }
 
@@ -331,11 +548,30 @@ impl Cycle<'_> {
     }
 
     fn mode(&self, key: &str) -> SyncPolicy {
-        self.local
-            .items
-            .get(key)
-            .and_then(|item| item.mode)
-            .unwrap_or(self.local.default_mode)
+        if let Some(mode) = self.local.items.get(key).and_then(|item| item.mode) {
+            return mode;
+        }
+        match parse_key(key) {
+            Ok((_, agent, _)) if agent != SHARED => self.local.setup_mode(agent),
+            _ => self.local.default_mode,
+        }
+    }
+
+    fn shared_here(&self, agent: &str) -> bool {
+        self.shared.setup_includes(agent, self.machine)
+    }
+
+    /// The folder this machine keeps an agent's skills in, if it has that agent.
+    fn skills_root(&self, agent: &str) -> Option<PathBuf> {
+        if agent.contains('@') {
+            return self.profiles.get(agent).cloned();
+        }
+        self.host
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.detect() && (agent == SHARED || adapter.name() == agent))
+            .flat_map(|adapter| adapter.skill_dirs())
+            .find(|dir| in_shared_folder(dir) == (agent == SHARED))
     }
 
     fn shared_files(&self, key: &str) -> Result<Option<SkillFiles>> {
@@ -363,8 +599,8 @@ impl Cycle<'_> {
         }
         self.rows
             .get(key)
-            .and_then(skill_dir)
-            .map(|dir| read_skill(&dir))
+            .and_then(|row| row.dir.as_deref())
+            .map(read_skill)
             .transpose()
     }
 
@@ -414,6 +650,8 @@ impl Cycle<'_> {
                 .items
                 .insert(key.to_owned(), SharedItem { enabled });
         }
+        self.shared.excluded.remove(key);
+        self.shared.deleted.remove(key);
         self.commit(key, files.as_ref(), false)?;
         self.local.items.entry(key.to_owned()).or_default().base = files.as_ref().map(hash);
         Ok(())
@@ -425,7 +663,7 @@ impl Cycle<'_> {
             files.contains_key("SKILL.md"),
             "The library copy has no SKILL.md"
         );
-        let existing = self.rows.get(key).and_then(skill_dir);
+        let existing = self.rows.get(key).and_then(|row| row.dir.clone());
         let target = match &existing {
             // Write through a linked skill rather than replacing the link.
             Some(dir) => fs::canonicalize(dir)?,
@@ -433,14 +671,7 @@ impl Cycle<'_> {
                 // Never widen who can see a skill: an agent's own skill goes
                 // into that agent's own folder.
                 let root = self
-                    .host
-                    .adapters
-                    .iter()
-                    .filter(|adapter| {
-                        adapter.detect() && (agent == SHARED || adapter.name() == agent)
-                    })
-                    .flat_map(|adapter| adapter.skill_dirs())
-                    .find(|dir| in_shared_folder(dir) == (agent == SHARED))
+                    .skills_root(agent)
                     .context("That agent is not set up on this machine")?;
                 let target = root.join(name);
                 ensure!(
@@ -499,11 +730,55 @@ impl Cycle<'_> {
         Ok(())
     }
 
+    /// Back up a skill and remove it from this machine.
+    fn remove_here(&mut self, key: &str) -> Result<()> {
+        let (_, agent, name) = parse_key(key)?;
+        let dir = self
+            .rows
+            .get(key)
+            .and_then(|row| row.dir.clone())
+            .context("That skill is not installed here")?;
+        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
+        let backup = self
+            .library
+            .data_dir()
+            .join(format!("backups/skills/{agent}-{name}.{stamp}"));
+        fs::create_dir_all(&backup)?;
+        copy_tree(&dir, &backup, false)?;
+        // A linked skill loses the link only; the folder it points to stays.
+        if fs::symlink_metadata(&dir)?.file_type().is_symlink() {
+            fs::remove_file(&dir)?;
+        } else {
+            fs::remove_dir_all(&dir)?;
+        }
+        self.local.items.remove(key);
+        self.changed = true;
+        Ok(())
+    }
+
+    /// Take a skill out of the library and remember that it was deleted.
+    fn delete_shared(&mut self, key: &str) -> Result<()> {
+        let hash = self
+            .shared_files(key)?
+            .as_ref()
+            .map(hash)
+            .unwrap_or_default();
+        self.shared.items.remove(key);
+        self.shared.deleted.insert(key.to_owned(), hash);
+        self.commit(key, None, true)?;
+        self.local.items.remove(key);
+        Ok(())
+    }
+
     /// Compare one item and, when `act`, do whatever its mode allows unasked.
     fn evaluate(&mut self, key: &str, act: bool) -> Result<&'static str> {
         let mode = self.mode(key);
         if mode == SyncPolicy::Untracked {
             return Ok("off");
+        }
+        let (_, agent, _) = parse_key(key)?;
+        if !self.shared_here(agent) {
+            return Ok("not_here");
         }
         if key.starts_with("mcp/") {
             return Ok(if self.rows.contains_key(key) {
@@ -524,8 +799,18 @@ impl Cycle<'_> {
                 "current"
             }
             (None, Some(_), Some(files)) => {
-                if base.is_some() {
-                    "removed_here"
+                let root = self.skills_root(agent);
+                if root.is_none() {
+                    "no_agent"
+                } else if base.is_some() {
+                    // A missing skills folder is a broken setup, not a deletion.
+                    let intact = root.is_some_and(|root| root.is_dir());
+                    if act && uploads && intact && self.deletions <= MAX_DELETIONS {
+                        self.delete_shared(key)?;
+                        "deleted"
+                    } else {
+                        "removed_here"
+                    }
                 } else if act && downloads {
                     self.deploy(key, files)?;
                     "current"
@@ -582,14 +867,21 @@ impl Cycle<'_> {
             item.enabled = None;
         }
         let wanted = item.enabled.unwrap_or(shared);
-        if self.mode(key) == SyncPolicy::Untracked {
+        let here = parse_key(key).is_ok_and(|(_, agent, _)| self.shared_here(agent));
+        if self.mode(key) == SyncPolicy::Untracked || !here {
             return Ok(());
         }
         if let Some(row) = self.rows.get(key)
             && row.enabled != wanted
         {
-            let store = self.host.store.lock();
-            manager::toggle_extension_with_adapters(&store, self.host.adapters, &row.id, wanted)?;
+            if let Some(id) = &row.id {
+                let store = self.host.store.lock();
+                manager::toggle_extension_with_adapters(&store, self.host.adapters, id, wanted)?;
+            } else if let Some(dir) = &row.dir {
+                let (on, off) = (dir.join("SKILL.md"), dir.join("SKILL.md.disabled"));
+                let (from, to) = if wanted { (off, on) } else { (on, off) };
+                fs::rename(from, to)?;
+            }
             self.changed = true;
         }
         Ok(())
@@ -602,7 +894,96 @@ impl Cycle<'_> {
         Ok(())
     }
 
+    /// Skills installed here whose folder is gone, and might be deletions.
+    fn count_deletions(&self) -> usize {
+        self.shared
+            .items
+            .keys()
+            .filter(|key| {
+                key.starts_with("skill/")
+                    && !self.rows.contains_key(*key)
+                    && self
+                        .local
+                        .items
+                        .get(*key)
+                        .is_some_and(|item| item.base.is_some())
+            })
+            .count()
+    }
+
+    /// Deal with what is installed here but not in the library: follow a
+    /// deletion made elsewhere, or add what belongs to a shared setup.
+    fn candidates(&mut self, act: bool) -> Result<Vec<Candidate>> {
+        let keys: Vec<String> = self
+            .rows
+            .keys()
+            .filter(|key| !self.shared.items.contains_key(*key))
+            .cloned()
+            .collect();
+        let deleted = |cycle: &Cycle<'_>, key: &str| -> bool {
+            cycle.shared.deleted.get(key).is_some_and(|was| {
+                cycle
+                    .local_files(key)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|files| &hash(&files) == was)
+            })
+        };
+        let gone: Vec<String> = keys
+            .iter()
+            .filter(|key| deleted(self, key))
+            .cloned()
+            .collect();
+        let mut candidates = Vec::new();
+        for key in &keys {
+            let Ok((kind, agent, name)) = parse_key(key) else {
+                continue;
+            };
+            let builtin = self.rows[key].builtin;
+            let (mode, here) = (self.mode(key), self.shared_here(agent));
+            let mut status = "new";
+            let mut error = None;
+            if gone.contains(key) {
+                status = "deleted_elsewhere";
+                let follows = matches!(mode, SyncPolicy::Automatic | SyncPolicy::Subscribe);
+                if act && follows && here && gone.len() <= MAX_DELETIONS {
+                    match self.remove_here(key) {
+                        Ok(()) => continue,
+                        Err(failure) => error = Some(format!("{failure:#}")),
+                    }
+                }
+            } else if act
+                && here
+                && mode == SyncPolicy::Automatic
+                && self.shared.setups.contains_key(agent)
+                && !self.shared.excluded.contains_key(key)
+                && builtin != Some(builtin::UNCHANGED)
+            {
+                match self.publish(key) {
+                    Ok(()) => continue,
+                    Err(failure) => {
+                        // A refused skill must not stay half shared.
+                        self.shared.items.remove(key);
+                        error = Some(format!("{failure:#}"));
+                    }
+                }
+            }
+            candidates.push(Candidate {
+                key: key.clone(),
+                kind: kind.into(),
+                agent: agent.into(),
+                name: name.into(),
+                status,
+                builtin,
+                error,
+            });
+        }
+        self.refresh_rows()?;
+        Ok(candidates)
+    }
+
     fn report(&mut self, act: bool) -> Result<ItemsReport> {
+        self.deletions = self.count_deletions();
         let keys: Vec<String> = self.shared.items.keys().cloned().collect();
         let mut items = Vec::new();
         for key in &keys {
@@ -611,7 +992,7 @@ impl Cycle<'_> {
             };
             let (status, error) = match self.evaluate(key, act).and_then(|status| {
                 self.refresh_rows()?;
-                if act {
+                if act && status != "deleted" {
                     self.apply_enabled(key)?;
                     self.refresh_rows()?;
                 }
@@ -620,8 +1001,10 @@ impl Cycle<'_> {
                 Ok(status) => (status, None),
                 Err(error) => ("error", Some(format!("{error:#}"))),
             };
+            let Some(shared_enabled) = self.shared.items.get(key).map(|item| item.enabled) else {
+                continue;
+            };
             let row = self.rows.get(key);
-            let shared_enabled = self.shared.items[key].enabled;
             items.push(ItemView {
                 key: key.clone(),
                 kind: kind.into(),
@@ -637,21 +1020,20 @@ impl Cycle<'_> {
                     .items
                     .get(key)
                     .is_some_and(|item| item.enabled.is_some()),
+                builtin: row.and_then(|row| row.builtin),
                 error,
             });
         }
-        let untracked = self
-            .rows
-            .keys()
-            .filter(|key| !self.shared.items.contains_key(*key))
-            .filter_map(|key| {
-                let (kind, agent, name) = parse_key(key).ok()?;
-                Some(Candidate {
-                    key: key.clone(),
-                    kind: kind.into(),
-                    agent: agent.into(),
-                    name: name.into(),
-                })
+        let untracked = self.candidates(act)?;
+        let machines = self
+            .library
+            .status()?
+            .manifest
+            .environments
+            .into_iter()
+            .map(|(id, environment)| Machine {
+                id,
+                name: environment.name,
             })
             .collect();
         Ok(ItemsReport {
@@ -660,6 +1042,11 @@ impl Cycle<'_> {
             default_mode: self.local.default_mode,
             remote: self.library.remote(),
             revision: self.head()?,
+            machine: Some(self.machine),
+            machines,
+            setups: Vec::new(),
+            files: Vec::new(),
+            agents: Vec::new(),
         })
     }
 }
@@ -679,6 +1066,10 @@ impl Library {
         work: impl FnOnce(&mut Cycle<'_>) -> Result<T>,
     ) -> Result<T> {
         let rows = installed(host)?;
+        let profiles = hermes_profiles();
+        let machine = EnvironmentIdentity::load(self.data_dir())?
+            .context("Initialize the local environment first")?
+            .id;
         let _lock = self.lock()?;
         let head = self.status()?.revision;
         let dir = self.checkout();
@@ -689,11 +1080,83 @@ impl Library {
             dir,
             local: self.local_items()?,
             rows,
+            machine,
+            profiles,
+            deletions: 0,
             changed: false,
         };
         let result = work(&mut cycle);
         save_state(&self.data_dir().join(LOCAL), &cycle.local)?;
         result
+    }
+
+    /// The mode this machine chose for a setup's files, if it chose one.
+    pub(super) fn setup_mode(&self, setup: &str) -> Result<Option<SyncPolicy>> {
+        let local = self.local_items()?;
+        let chosen = local.setups.get(setup).and_then(|setup| setup.mode);
+        let fallback = local.fallback_mode(setup);
+        Ok(chosen.or((fallback != SyncPolicy::Manual).then_some(fallback)))
+    }
+
+    /// The mode shown for a setup.
+    pub(super) fn effective_mode(&self, setup: &str) -> Result<SyncPolicy> {
+        Ok(self.local_items()?.setup_mode(setup))
+    }
+
+    /// The changes that reach into library files or configuration, which have
+    /// to happen before items are compared.
+    fn prepare(&self, node_name: &str, request: &ItemRequest) -> Result<bool> {
+        match request {
+            ItemRequest::SetRemote { url, branch } => match url {
+                Some(url) => {
+                    self.connect(url, branch.as_deref().unwrap_or("main"))?;
+                }
+                None => self.disconnect()?,
+            },
+            ItemRequest::Sync => {}
+            ItemRequest::ShareSetup {
+                setup,
+                share,
+                machines,
+            } => self.share_setup(setup, Share::audience(*share, machines.clone())?)?,
+            ItemRequest::ShareFile {
+                setup,
+                path,
+                share,
+                machines,
+            } => {
+                let share = share
+                    .map(|share| Share::audience(share, machines.clone()))
+                    .transpose()?;
+                self.share_file(setup, path, share)?;
+            }
+            ItemRequest::SetSetupMode { setup, mode } => {
+                setups::parse_setup(setup)?;
+                let _lock = self.lock()?;
+                let mut local = self.local_items()?;
+                local.setups.entry(setup.clone()).or_default().mode = Some(*mode);
+                save_state(&self.data_dir().join(LOCAL), &local)?;
+            }
+            ItemRequest::SetFileMode { setup, path, mode } => {
+                self.set_file_mode(setup, path, *mode)?;
+            }
+            ItemRequest::SetDefaultMode { mode } => {
+                let _lock = self.lock()?;
+                let mut local = self.local_items()?;
+                local.default_mode = *mode;
+                save_state(&self.data_dir().join(LOCAL), &local)?;
+            }
+            ItemRequest::SetAccess {
+                setup,
+                path,
+                target,
+                name,
+                access,
+            } => super::agent_rules::set(setup, path, *target, name, *access)?,
+            _ => return Ok(false),
+        }
+        self.sync_files(node_name)?;
+        Ok(true)
     }
 
     /// Run one request from the UI and describe the outcome.
@@ -704,21 +1167,15 @@ impl Library {
         request: ItemRequest,
     ) -> Result<ItemsReport> {
         self.ensure_local(node_name)?;
-        match &request {
-            ItemRequest::SetRemote { url, branch } => match url {
-                Some(url) => {
-                    self.connect(url, branch.as_deref().unwrap_or("main"))?;
-                }
-                None => self.disconnect()?,
-            },
-            ItemRequest::Sync => self.sync_files(node_name)?,
-            _ => {}
+        let _syncing = SYNCING.lock();
+        let prepared = retry(|| self.prepare(node_name, &request))?;
+        if matches!(request, ItemRequest::Sync) {
+            retry(|| self.sync_files(node_name))?;
         }
-        self.with_cycle(host, |cycle| {
-            let mut act = false;
+        let mut report = self.with_cycle(host, |cycle| {
+            let mut act = prepared;
             match request {
-                ItemRequest::List => {}
-                ItemRequest::Sync | ItemRequest::SetRemote { .. } => act = true,
+                ItemRequest::Sync => act = true,
                 ItemRequest::Track { keys } => {
                     for key in keys {
                         ensure!(cycle.rows.contains_key(&key), "{key} is not installed here");
@@ -726,18 +1183,16 @@ impl Library {
                     }
                 }
                 ItemRequest::Untrack { key } => {
-                    if cycle.shared.items.remove(&key).is_some() {
-                        cycle.commit(&key, None, true)?;
-                    }
+                    parse_key(&key)?;
+                    cycle.shared.items.remove(&key);
+                    // Remembered, so a shared setup does not add it again.
+                    cycle.shared.excluded.insert(key.clone(), true);
+                    cycle.commit(&key, None, true)?;
                     cycle.local.items.remove(&key);
                 }
                 ItemRequest::SetMode { key, mode } => {
                     parse_key(&key)?;
                     cycle.local.items.entry(key).or_default().mode = Some(mode);
-                    act = true;
-                }
-                ItemRequest::SetDefaultMode { mode } => {
-                    cycle.local.default_mode = mode;
                     act = true;
                 }
                 ItemRequest::Apply { key } => {
@@ -749,28 +1204,36 @@ impl Library {
                     cycle.apply_enabled(&key)?;
                 }
                 ItemRequest::Publish { key } => cycle.publish(&key)?,
+                ItemRequest::Delete { key } => {
+                    parse_key(&key)?;
+                    if cycle.shared.items.contains_key(&key) {
+                        cycle.delete_shared(&key)?;
+                    }
+                    if cycle.rows.contains_key(&key) {
+                        cycle.remove_here(&key)?;
+                    }
+                }
                 ItemRequest::SetEnabled { key, enabled } => {
                     parse_key(&key)?;
                     let key = cycle.canonical(&key);
-                    let tracked = cycle.shared.items.contains_key(&key);
-                    cycle
-                        .shared
-                        .items
-                        .insert(key.clone(), SharedItem { enabled });
-                    // Keep the skill's files too, but never lose the on/off
-                    // choice because they could not be published.
-                    let published =
-                        !tracked && cycle.rows.contains_key(&key) && cycle.publish(&key).is_ok();
-                    if !published {
+                    // Something nobody shared stays a choice of its own machine.
+                    if let Some(item) = cycle.shared.items.get_mut(&key) {
+                        item.enabled = enabled;
                         cycle.commit(&key, None, false)?;
+                        cycle.local.items.entry(key.clone()).or_default().enabled = None;
+                        cycle.apply_enabled(&key)?;
                     }
-                    cycle.local.items.entry(key.clone()).or_default().enabled = None;
-                    cycle.apply_enabled(&key)?;
                 }
+                _ => {}
             }
             cycle.refresh_rows()?;
             cycle.report(act)
-        })
+        })?;
+        let (setups, files) = self.setup_views()?;
+        report.agents = super::agent_rules::collect(&files);
+        report.setups = setups;
+        report.files = files;
+        Ok(report)
     }
 
     /// Remember that someone toggled an item on this machine only, so syncing
@@ -820,35 +1283,40 @@ impl Library {
         use super::{BindingRequest, EnvironmentAssignments, LibraryEdit, LibraryEditKind};
         let identity = EnvironmentIdentity::load(self.data_dir())?
             .context("Initialize the local environment first")?;
-        let mut snapshot = self.status()?;
+        let snapshot = self.status()?;
         if !snapshot.manifest.environments.contains_key(&identity.id) {
-            snapshot = self.edit(LibraryEdit {
+            self.edit(LibraryEdit {
                 expected_revision: snapshot.revision,
                 change: LibraryEditKind::EnrollLocal,
             })?;
         }
+        self.track_setup_files(identity.id)?;
+        let snapshot = self.status()?;
         let environment = &snapshot.manifest.environments[&identity.id];
         let assigned: std::collections::BTreeSet<_> =
             environment.profiles.iter().copied().collect();
         let mut wanted = assigned.clone();
-        // A named Hermes profile has to be matched to a local one by hand, so
-        // only default destinations are set up automatically.
-        let tracked: Vec<(uuid::Uuid, Harness)> = snapshot
+        let tracked: Vec<(uuid::Uuid, Harness, Option<String>)> = snapshot
             .manifest
             .profiles
             .iter()
-            .filter(|(_, profile)| {
-                !profile.documents.is_empty()
-                    && !(profile.harness == Harness::Hermes && profile.name.contains('·'))
+            .filter(|(_, profile)| !profile.documents.is_empty())
+            .map(|(id, profile)| {
+                let setup = setups::setup_id(profile.harness, &profile.name);
+                let native = setup.split_once('@').map(|(_, name)| name.to_owned());
+                (*id, profile.harness, native)
             })
-            .map(|(id, profile)| (*id, profile.harness))
             .collect();
         let bindings = self.bindings()?;
-        for (id, harness) in &tracked {
+        for (id, harness, native) in &tracked {
+            let native = native
+                .as_deref()
+                .or((*harness == Harness::Hermes).then_some("default"));
             let taken = bindings.values().any(|binding| {
                 binding.profile != *id
                     && binding.selector.harness == *harness
                     && binding.selector.root == "default"
+                    && binding.selector.native_profile.as_deref() == native
             });
             if !taken {
                 wanted.insert(*id);
@@ -863,13 +1331,13 @@ impl Library {
                 skill_groups: groups,
             })?;
         }
-        for (id, _) in &tracked {
+        for (id, _, native) in &tracked {
             if wanted.contains(id) && !bindings.contains_key(id) {
                 // A harness that is not set up here simply stays unbound.
                 let _ = self.bind(BindingRequest {
                     profile: *id,
                     root: "default".into(),
-                    native_profile: None,
+                    native_profile: native.clone(),
                     trusted_documents: Default::default(),
                     publish_documents: Default::default(),
                     trusted_skills: Default::default(),
@@ -884,9 +1352,10 @@ impl Library {
     /// One background pass: remote, files, then skills and MCP servers.
     pub fn sync_pass(&self, host: &Host<'_>, node_name: &str) -> Result<()> {
         self.ensure_local(node_name)?;
+        let _syncing = SYNCING.lock();
         // Being offline from the remote must not stop local syncing.
         let _ = self.refresh();
-        self.sync_files(node_name)?;
+        retry(|| self.sync_files(node_name))?;
         self.with_cycle(host, |cycle| cycle.report(true).map(drop))
     }
 }

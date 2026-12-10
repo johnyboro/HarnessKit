@@ -6,11 +6,15 @@ import { api } from "@/lib/invoke";
 import { isMac } from "@/lib/transport";
 import type { AgentDetail, ConfigScope } from "@/lib/types";
 import { useAgentStore } from "@/stores/agent-store";
+import { onSyncChange } from "@/stores/sync-store";
 import { toast } from "@/stores/toast-store";
 
 interface AgentConfigState {
   agentDetails: AgentDetail[];
   selectedAgent: string | null;
+  /** A named Hermes profile being viewed, as a setup ID. */
+  selectedProfile: string | null;
+  selectProfile: (setup: string) => void;
   expandedFiles: Set<string>;
   previewCache: Map<string, string>;
   previewLoading: Set<string>;
@@ -50,6 +54,10 @@ interface AgentConfigState {
 export const useAgentConfigStore = create<AgentConfigState>((set, get) => ({
   agentDetails: [],
   selectedAgent: null,
+  selectedProfile: null,
+  selectProfile(selectedProfile) {
+    set({ selectedProfile, selectedAgent: "hermes", expandedFiles: new Set() });
+  },
   expandedFiles: new Set(),
   previewCache: new Map(),
   previewLoading: new Set(),
@@ -85,7 +93,11 @@ export const useAgentConfigStore = create<AgentConfigState>((set, get) => ({
   },
 
   selectAgent(name: string | null) {
-    set({ selectedAgent: name, expandedFiles: new Set() });
+    set({
+      selectedAgent: name,
+      selectedProfile: null,
+      expandedFiles: new Set(),
+    });
   },
 
   setPendingFocusFile(path: string | null) {
@@ -223,3 +235,6 @@ export const useAgentConfigStore = create<AgentConfigState>((set, get) => ({
     }
   },
 }));
+
+// A synced file may have new content; read it again when shown.
+onSyncChange(() => useAgentConfigStore.setState({ previewCache: new Map() }));

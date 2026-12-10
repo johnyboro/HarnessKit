@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { AgentDetail } from "@/components/agents/agent-detail";
 import { AgentList } from "@/components/agents/agent-list";
+import { ProfileDetail } from "@/components/agents/setup-panel";
 import { useScope } from "@/hooks/use-scope";
 import { useAgentConfigStore } from "@/stores/agent-config-store";
 import { useProjectStore } from "@/stores/project-store";
@@ -11,6 +12,7 @@ import {
   scopesEqual,
   useScopeStore,
 } from "@/stores/scope-store";
+import { useSyncStore } from "@/stores/sync-store";
 
 export default function AgentsPage() {
   const { t } = useTranslation("common");
@@ -22,12 +24,15 @@ export default function AgentsPage() {
   const setPendingFocusFile = useAgentConfigStore((s) => s.setPendingFocusFile);
   const { scope, setScope } = useScope();
   const projects = useProjectStore((s) => s.projects);
+  const profile = useAgentConfigStore((s) => s.selectedProfile);
+  const loadSync = useSyncStore((s) => s.load);
   const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
     if (!hydrated) return;
     fetch();
-  }, [fetch, hydrated]);
+    void loadSync();
+  }, [fetch, loadSync, hydrated]);
 
   // When the user switches scope (e.g., via the Sidebar ScopeSwitcher), collapse
   // all expanded file previews and drop any pending focus signal — the file
@@ -105,6 +110,8 @@ export default function AgentsPage() {
         <div className="flex flex-1 items-center justify-center text-muted-foreground text-sm">
           {t("status.loading")}
         </div>
+      ) : profile ? (
+        <ProfileDetail setupId={profile} />
       ) : (
         <AgentDetail />
       )}

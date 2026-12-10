@@ -1,6 +1,8 @@
 //! Profile-aware inventory and identities for the distributed library.
 
+mod agent_rules;
 mod bindings;
+mod builtin;
 mod codex_mcp;
 mod config_sync;
 mod documents;
@@ -18,11 +20,15 @@ mod preferences;
 mod remote_mcp;
 mod roots;
 mod settings_projection;
+mod setups;
 mod skill_deployment;
 mod skill_groups;
 
+pub use agent_rules::{Access, AccessKind, AgentRules};
 pub use bindings::{Binding, BindingRequest, Reconciliation};
-pub use documents::{DocumentAction, DocumentReport, DocumentRequest, DocumentReview};
+pub use documents::{
+    DocumentAction, DocumentReport, DocumentRequest, DocumentReview, DocumentStatus,
+};
 pub use inventory::{DiscoveredAsset, DiscoveredRoot, discover};
 pub use items::{Exchange, Host, ItemRequest, ItemsReport, ItemsResponse};
 pub use library::{
@@ -33,6 +39,7 @@ pub use nodes::{LOCAL_ONLY_COMMANDS, NewNode, NodeRegistry, NodeStatus, NodeView
 pub use peer::{PeerQuery, PeerStatus, STATUS_PATH as PEER_STATUS_PATH, query_peer};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
 pub use roots::RegisteredRoot;
+pub use setups::{FileView, SetupView, Share, ShareKind};
 pub use skill_groups::{SkillAction, SkillGroupPlan, SkillReference, SkillReviewRequest};
 
 use anyhow::{Context, Result, ensure};

@@ -171,6 +171,21 @@ pub struct EnvironmentDefinition {
     pub skills: SkillSelection,
 }
 
+impl ProfileDefinition {
+    pub(super) fn new(name: String, harness: Harness) -> Self {
+        Self {
+            name,
+            harness,
+            policy: None,
+            assets: Vec::new(),
+            asset_policies: BTreeMap::new(),
+            documents: BTreeMap::new(),
+            local_only: Vec::new(),
+            skills: SkillSelection::default(),
+        }
+    }
+}
+
 impl LibraryManifest {
     pub(super) fn validate(&self) -> Result<()> {
         ensure!(
@@ -599,7 +614,7 @@ impl Library {
         )
     }
 
-    fn update_manifest(
+    pub(super) fn update_manifest(
         &self,
         expected_revision: &str,
         message: &str,

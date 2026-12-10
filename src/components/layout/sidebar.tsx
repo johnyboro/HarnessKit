@@ -9,10 +9,13 @@ import {
   Shield,
   ShoppingBag,
 } from "lucide-react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink } from "react-router-dom";
+import { fileNeedsAttention, itemNeedsAttention } from "@/lib/sync";
 import { isDesktop } from "@/lib/transport";
 import { useServerInfo } from "@/lib/use-server-info";
+import { useSyncStore } from "@/stores/sync-store";
 import { EnvironmentSwitcher } from "./environment-switcher";
 import { ScopeSwitcher } from "./scope-switcher";
 import { UpdateCard } from "./update-card";
@@ -36,10 +39,13 @@ function SidebarLink({
   to,
   icon: Icon,
   label,
+  count = 0,
 }: {
   to: string;
   icon: React.ElementType;
   label: string;
+  /** Things on that page waiting for a decision. */
+  count?: number;
 }) {
   return (
     <NavLink
@@ -67,6 +73,11 @@ function SidebarLink({
             )}
           />
           {label}
+          {count > 0 && (
+            <span className="ml-auto rounded-full bg-amber-500/20 px-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+              {count}
+            </span>
+          )}
         </>
       )}
     </NavLink>
@@ -76,6 +87,23 @@ function SidebarLink({
 export function Sidebar() {
   const { t } = useTranslation("navigation");
   const serverInfo = useServerInfo();
+  const report = useSyncStore((s) => s.report);
+  const load = useSyncStore((s) => s.load);
+  useEffect(() => {
+    void load();
+    // Other machines can change things at any time.
+    const timer = setInterval(() => void load(), 60_000);
+    return () => clearInterval(timer);
+  }, [load]);
+  // Skills of a named Hermes profile are handled on the Agents page.
+  const items = report && [...report.items, ...report.untracked];
+  const pending = items?.filter(itemNeedsAttention) ?? [];
+  const profiles = pending.filter((item) => item.agent.includes("@")).length;
+  const files = report?.files.filter(fileNeedsAttention).length ?? 0;
+  const waiting: Partial<Record<string, number>> = {
+    "/agents": files + profiles,
+    "/extensions": pending.length - profiles,
+  };
   return (
     <aside className="flex h-full w-48 shrink-0 flex-col px-3 pb-5 select-none">
       {/* Top spacer for traffic lights */}
@@ -100,6 +128,7 @@ export function Sidebar() {
             to={item.to}
             icon={item.icon}
             label={t(item.labelKey)}
+            count={waiting[item.to]}
           />
         ))}
 

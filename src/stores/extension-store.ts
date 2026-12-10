@@ -8,6 +8,7 @@ import {
   pendingCopyId,
 } from "@/lib/install-plan";
 import { api } from "@/lib/invoke";
+import { isUntouchedBuiltin, itemKeys, type SyncReport } from "@/lib/sync";
 import { transport } from "@/lib/transport";
 import {
   type ConfigScope,
@@ -18,6 +19,7 @@ import {
   type ToggleOutcome,
   type UpdateStatus,
 } from "@/lib/types";
+import { onSyncChange, useSyncStore } from "@/stores/sync-store";
 import { useAgentStore } from "./agent-store";
 import {
   enabledAgentSet,
@@ -185,6 +187,36 @@ async function rememberEverywhere(toggled: Extension[], enabled: boolean) {
       toast.error(parseError(failure).message);
     }
   }
+}
+
+let builtinInput: [GroupedExtension[], SyncReport | undefined, boolean];
+let builtinOutput: GroupedExtension[] = [];
+
+/** Leave out skills that came with an app, unless asked for. The result is
+ *  reused so that subscribers only see a change when there is one. */
+function withoutBuiltins(
+  groups: GroupedExtension[],
+  report: SyncReport | undefined,
+  show: boolean,
+): GroupedExtension[] {
+  if (
+    builtinInput?.[0] !== groups ||
+    builtinInput[1] !== report ||
+    builtinInput[2] !== show
+  ) {
+    builtinInput = [groups, report, show];
+    const kept = show
+      ? groups
+      : groups.filter(
+          (group) =>
+            !isUntouchedBuiltin(
+              report,
+              itemKeys(group.kind, group.name, group.agents),
+            ),
+        );
+    builtinOutput = kept.length === groups.length ? groups : kept;
+  }
+  return builtinOutput;
 }
 
 export const useExtensionStore = create<ExtensionState>((set, get) => ({
@@ -734,10 +766,11 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
   },
 
   filtered() {
+    const sync = useSyncStore.getState();
     const { searchQuery, tagFilter, packFilter, agentFilter, kindFilter } =
       get();
     const scope = useScopeStore.getState().current;
-    return getCachedFiltered(
+    const found = getCachedFiltered(
       get().grouped(),
       kindFilter,
       agentFilter,
@@ -749,6 +782,7 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
       get().hideVendorBaseline,
       enabledAgents(),
     );
+    return withoutBuiltins(found, sync.report, sync.showBuiltin);
   },
 }));
 
@@ -803,3 +837,6 @@ function showPendingCopy(
   };
   return { extensions: [...extensions, copy] };
 }
+
+// Installing or removing a synced skill changes what there is to show.
+onSyncChange(() => void useExtensionStore.getState().fetch());

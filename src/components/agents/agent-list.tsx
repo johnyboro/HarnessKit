@@ -18,13 +18,14 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { clsx } from "clsx";
 import { GripVertical } from "lucide-react";
-import { useCallback, useEffect, useMemo } from "react";
+import { Fragment, useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentMascot } from "@/components/shared/agent-mascot/agent-mascot";
 import type { AgentDetail } from "@/lib/types";
 import { agentDisplayName } from "@/lib/types";
 import { useAgentConfigStore } from "@/stores/agent-config-store";
 import { useAgentStore } from "@/stores/agent-store";
+import { useSyncStore } from "@/stores/sync-store";
 
 function SortableAgentItem({
   agent,
@@ -100,6 +101,10 @@ export function AgentList() {
   const agentOrder = useAgentStore((s) => s.agentOrder);
   const reorderAgents = useAgentStore((s) => s.reorderAgents);
   const agents = useAgentStore((s) => s.agents);
+  const selectedProfile = useAgentConfigStore((s) => s.selectedProfile);
+  const selectProfile = useAgentConfigStore((s) => s.selectProfile);
+  const setups = useSyncStore((s) => s.report?.setups);
+  const profiles = (setups ?? []).filter((setup) => setup.profile);
 
   const sorted = useMemo(
     () =>
@@ -219,12 +224,34 @@ export function AgentList() {
           strategy={verticalListSortingStrategy}
         >
           {visible.map((agent) => (
-            <SortableAgentItem
-              key={agent.name}
-              agent={agent}
-              isSelected={agent.name === selectedAgent}
-              onSelect={() => selectAgent(agent.name)}
-            />
+            <Fragment key={agent.name}>
+              <SortableAgentItem
+                agent={agent}
+                isSelected={
+                  agent.name === selectedAgent &&
+                  !(agent.name === "hermes" && selectedProfile)
+                }
+                onSelect={() => selectAgent(agent.name)}
+              />
+              {agent.name === "hermes" &&
+                profiles.map((setup) => (
+                  <button
+                    key={setup.id}
+                    type="button"
+                    onClick={() => selectProfile(setup.id)}
+                    className={clsx(
+                      "ml-6 truncate rounded-lg px-3 py-1.5 text-left text-[12px] transition-colors",
+                      selectedProfile === setup.id
+                        ? "bg-accent text-accent-foreground"
+                        : setup.present
+                          ? "text-foreground/70 hover:bg-accent/50"
+                          : "text-muted-foreground/50 hover:bg-accent/50",
+                    )}
+                  >
+                    {setup.profile}
+                  </button>
+                ))}
+            </Fragment>
           ))}
         </SortableContext>
       </DndContext>

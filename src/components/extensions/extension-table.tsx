@@ -15,6 +15,7 @@ import { KindBadge } from "@/components/shared/kind-badge";
 import { PermissionTags } from "@/components/shared/permission-tags";
 import { ProjectTag } from "@/components/shared/project-tag";
 import { TrustBadge } from "@/components/shared/trust-badge";
+import { SyncMark } from "@/components/sync/extension-sync";
 import { useScope } from "@/hooks/use-scope";
 import type { ExtensionKind, GroupedExtension } from "@/lib/types";
 import { agentDisplayName, sortAgentNames } from "@/lib/types";
@@ -164,6 +165,7 @@ export function ExtensionTable({
                   <span className="min-w-0 truncate" title={ext.name}>
                     {displayName}
                   </span>
+                  <SyncMark group={ext} />
                   {scope.type === "all" && <ProjectTag scope={ext.scope} />}
                 </span>
               </span>

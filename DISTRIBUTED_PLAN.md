@@ -217,3 +217,24 @@ This section supersedes the earlier design where the two differ.
 
 The Advanced panels are gone from the UI. Profiles remain internal, and the CLI
 still exposes the lower-level commands.
+
+## Setups, sharing and agents (December 2026)
+
+This replaces the item and file lists on the Environments page.
+
+- **Setup**: one harness, or one named Hermes profile. Its files, skills and MCP
+  servers follow it.
+- **Share with** (same on every machine): all machines, selected machines, or
+  this machine only. Only "this machine only" keeps something out of the
+  library; "selected" is not secrecy, since library history is copied everywhere.
+- **This machine** (per machine): Auto, Ask first, Receive only. A named Hermes
+  profile asks first until a mode is chosen for it.
+- Files (agents, instructions, settings) can differ from their setup in both.
+- A shared setup on Auto publishes new skills and MCP servers by itself.
+  Untouched Hermes bundled skills (`skills/.bundled_manifest`) never sync.
+- Deleting a skill on Auto deletes it elsewhere (with a backup); Ask first only
+  reports it. A missing skills folder, or more than three at once, never deletes.
+- Agent access: OpenCode agent permission rules for skills and MCP servers;
+  Codex `[[skills.config]]` for skills only.
+- Pages: sharing and agents on Agents, item status on Extensions, machines,
+  default mode and remote copy on Environments.

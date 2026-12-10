@@ -13,12 +13,16 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AccessEditor } from "@/components/sync/access-editor";
+import { StatusChip } from "@/components/sync/controls";
+import { FileSync } from "@/components/sync/file-sync";
 import { useScrollPassthrough } from "@/hooks/use-scroll-passthrough";
 import { openDirectoryPicker, openFilePicker } from "@/lib/dialog";
 import { formatBytes } from "@/lib/format";
 import { isDesktop, isMac } from "@/lib/transport";
 import type { AgentConfigFile } from "@/lib/types";
 import { useAgentConfigStore } from "@/stores/agent-config-store";
+import { useSyncStore } from "@/stores/sync-store";
 
 export function ConfigFileEntry({
   file,
@@ -54,6 +58,9 @@ export function ConfigFileEntry({
   const setPendingFocusFile = useAgentConfigStore((s) => s.setPendingFocusFile);
 
   const handleNestedWheel = useScrollPassthrough();
+  const report = useSyncStore((s) => s.report);
+  const synced = report?.files.find((entry) => entry.absolute === file.path);
+  const rules = report?.agents.find((entry) => entry.key === synced?.key);
   const isExpanded = expandedFiles.has(file.path);
   const preview = previewCache.get(file.path) ?? null;
   const isPreviewLoading = previewLoading.has(file.path);
@@ -138,12 +145,17 @@ export function ConfigFileEntry({
           />
           <span
             className={clsx(
-              "text-[13px] font-medium truncate",
+              "text-[13px] font-medium shrink-0 max-w-60 truncate",
               !file.exists && "text-muted-foreground line-through",
             )}
           >
             {file.file_name}
           </span>
+          {rules && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground shrink-0">
+              {rules.mode}
+            </span>
+          )}
           {!file.exists && (
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground shrink-0 inline-flex items-center gap-1">
               <TriangleAlert size={10} /> {t("file.missing")}
@@ -165,11 +177,14 @@ export function ConfigFileEntry({
             </span>
           )}
         </div>
-        {!file.is_dir && (
-          <span className="text-[11px] text-muted-foreground shrink-0 ml-2">
-            {sizeLabel}
-          </span>
-        )}
+        <span className="flex items-center gap-2 shrink-0 ml-2">
+          {synced && <StatusChip status={synced.status} />}
+          {!file.is_dir && (
+            <span className="text-[11px] text-muted-foreground">
+              {sizeLabel}
+            </span>
+          )}
+        </span>
       </button>
       {isExpanded && (
         <div className="border-t border-border/30 bg-muted/30 px-4 py-3">
@@ -194,6 +209,17 @@ export function ConfigFileEntry({
               {isPreviewLoading
                 ? tc("status.loading")
                 : t("file.previewUnavailable")}
+            </div>
+          )}
+
+          {synced && report && (
+            <div className="mb-3">
+              <FileSync file={synced} report={report} />
+              {rules && (
+                <div className="mt-3">
+                  <AccessEditor agent={rules} report={report} />
+                </div>
+              )}
             </div>
           )}
 

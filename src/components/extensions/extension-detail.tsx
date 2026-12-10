@@ -25,6 +25,7 @@ import { RepositoryLink } from "@/components/repositories/repository-link";
 import { AgentMascot } from "@/components/shared/agent-mascot/agent-mascot";
 import { HermesCategoryPicker } from "@/components/shared/hermes-category-picker";
 import { ScopeTargetField } from "@/components/shared/scope-target-field";
+import { ExtensionSync } from "@/components/sync/extension-sync";
 import {
   INSTALLABLE_KINDS,
   installBlockReason,
@@ -638,6 +639,8 @@ export function ExtensionDetail() {
               </div>
             )}
         </div>
+
+        <ExtensionSync group={group} />
 
         {/* 3. Agents + Deploy */}
         <div className="mt-4">
