@@ -7,11 +7,11 @@ import {
   ShareSelect,
   StatusChip,
   SyncLoading,
+  useOnMachine,
 } from "@/components/sync/controls";
 import { FileSync } from "@/components/sync/file-sync";
 import { ItemSync } from "@/components/sync/item-sync";
 import { useSaving } from "@/hooks/use-saving";
-import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
 import {
   type AgentRules,
   isAgentFile,
@@ -26,7 +26,7 @@ import {
   CONFIG_CATEGORY_ORDER,
   type ConfigCategory,
 } from "@/lib/types";
-import { useSyncStore } from "@/stores/sync-store";
+import { everywhere, useSyncStore } from "@/stores/sync-store";
 import { ConfigSection } from "./config-section";
 import { ExtensionsSummaryCard } from "./extensions-summary-card";
 import { SectionAnchorRail } from "./section-anchor-rail";
@@ -72,7 +72,7 @@ function AgentRow({
         <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
           {rules?.description}
         </span>
-        {file && <StatusChip status={file.status} />}
+        {file && <StatusChip status={file.status} where={file.where} />}
       </button>
       {open && (
         <div className="space-y-3 border-t border-border/50 bg-muted/20 px-3 py-3">
@@ -96,6 +96,7 @@ export function SetupSharing({
   const send = useSyncStore((s) => s.send);
   const error = useSyncStore((s) => s.error);
   const name = setupName(setup.id);
+  const onMachine = useOnMachine(report);
   return (
     <section className={`${card} space-y-2 p-3.5`}>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
@@ -121,9 +122,7 @@ export function SetupSharing({
           />
         </span>
         <span className="flex items-center gap-2">
-          {t("share.onMachine", {
-            machine: thisMachine(report) ?? t("share.thisComputer"),
-          })}
+          {onMachine}
           <ModeSelect
             label={t("share.modeFor", { name })}
             value={setup.mode}
@@ -135,7 +134,7 @@ export function SetupSharing({
       </div>
       <p className="text-xs text-muted-foreground">
         {setup.share.kind === "local"
-          ? t("share.setupLocal", {
+          ? t(everywhere() ? "share.setupNotShared" : "share.setupLocal", {
               name,
               machine: thisMachine(report) ?? t("share.thisComputer"),
             })
@@ -234,7 +233,7 @@ export function ViewingMachine() {
   return (
     <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
       <Monitor size={12} aria-hidden="true" className="shrink-0" />
-      {getEnvironmentTarget() === ALL_TARGET
+      {everywhere()
         ? t("share.viewingAll", { machine })
         : t("share.viewing", { machine })}
     </p>
@@ -326,12 +325,14 @@ function ProfileExtensions({
               {shown.map((row) => {
                 const item = items.find((entry) => entry.key === row.key);
                 const { entry } = row;
-                const on =
+                const state =
                   saving?.value === `${row.key}:off`
                     ? false
                     : saving?.value === `${row.key}:on`
                       ? true
                       : entry?.enabled;
+                // Machines that differ are switched on first.
+                const on = state === true;
                 return (
                   <li
                     key={row.key}
@@ -368,7 +369,11 @@ function ProfileExtensions({
                           }
                           className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${on ? "bg-primary/15 text-primary hover:bg-primary/20" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
                         >
-                          {on ? t("share.enabled") : t("share.disabled")}
+                          {state === "mixed"
+                            ? t("share.mode.mixed")
+                            : on
+                              ? t("share.enabled")
+                              : t("share.disabled")}
                         </button>
                       )}
                     </span>

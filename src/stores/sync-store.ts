@@ -1,11 +1,21 @@
 import { create } from "zustand";
-import type { SyncReport } from "@/lib/sync";
-import { transport } from "@/lib/transport";
+import { combine, type MachineReport, targets } from "@/lib/all-machines";
+import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
+import { type SyncReport, thisMachine } from "@/lib/sync";
+import { invokeOn, transport } from "@/lib/transport";
 
 export type SyncRequest = { kind: string } & Record<string, unknown>;
 
+/** Whether changes and states cover every machine. */
+export const everywhere = () => getEnvironmentTarget() === ALL_TARGET;
+
+type Node = { id: string; name: string };
+
 interface SyncState {
+  /** With all environments selected, one report that speaks for every one. */
   report?: SyncReport;
+  /** What each machine reported, this one first. */
+  machines?: MachineReport[];
   error?: string;
   showBuiltin: boolean;
   setShowBuiltin: (show: boolean) => void;
@@ -32,18 +42,97 @@ export function onSyncChange(listener: () => void) {
 }
 
 export const useSyncStore = create<SyncState>((set, get) => {
+  const ask = (env: string, request: SyncRequest) =>
+    invokeOn<SyncReport>(env, "library_items", { request });
+
+  /** Send to every machine concerned, and report what they all say. */
+  const runEverywhere = async (request: SyncRequest) => {
+    const failed: string[] = [];
+    const nodes = await invokeOn<Node[]>("local", "list_nodes", {});
+    const names = new Map(nodes.map((node) => [node.id, node.name]));
+    const known = new Map(get().machines?.map((m) => [m.env, m.report]));
+    const nameOf = (env: string) => {
+      const report = known.get(env);
+      return (report && thisMachine(report)) ?? names.get(env) ?? env;
+    };
+    const tell = async (env: string, what: SyncRequest) => {
+      try {
+        known.set(env, await ask(env, what));
+      } catch (failure) {
+        failed.push(`${nameOf(env)}: ${failureMessage(failure)}`);
+      }
+    };
+
+    // A change needs to know who has what, so look first if nobody has yet.
+    if (request.kind !== "list" && !get().machines) {
+      await Promise.all(
+        ["local", ...names.keys()].map((env) => tell(env, { kind: "list" })),
+      );
+    }
+    const seen = [...known].map(([env, report]) => ({
+      env,
+      name: nameOf(env),
+      report,
+    }));
+    const to =
+      request.kind === "list" ? null : targets(request, get().machines ?? seen);
+    if (to) {
+      for (const env of names.keys()) {
+        if (!known.has(env)) failed.push(`${nameOf(env)}: not reached`);
+      }
+    }
+    if (to) {
+      // This machine first: the library takes the choice from here.
+      for (const env of to) await tell(env, request);
+    } else {
+      if (request.kind !== "list") {
+        await tell("local", request);
+        // Hand the change on before asking the others what they see.
+        if (request.kind !== "sync") await tell("local", { kind: "sync" });
+      }
+      await Promise.all(
+        ["local", ...names.keys()]
+          .filter((env) => request.kind === "list" || env !== "local")
+          .map((env) => tell(env, { kind: "list" })),
+      );
+    }
+    const machines = ["local", ...names.keys()].flatMap((env) => {
+      const report = known.get(env);
+      return report ? [{ env, name: nameOf(env), report }] : [];
+    });
+    if (machines[0]?.env !== "local") throw failed.join("\n");
+    return {
+      machines,
+      report: combine(machines),
+      peers: machines[0].report.peers,
+      failed: failed.join("\n"),
+    };
+  };
+
   const run = async (request: SyncRequest) => {
     const writes = request.kind !== "list";
     if (writes) set({ error: undefined });
     try {
-      const report = await transport<SyncReport>("library_items", { request });
+      let report: SyncReport;
+      let machines: MachineReport[] | undefined;
+      let failed: string | undefined;
+      let peers: SyncReport["peers"];
+      if (everywhere()) {
+        ({ report, machines, failed, peers } = await runEverywhere(request));
+      } else {
+        report = await transport<SyncReport>("library_items", { request });
+        peers = report.peers;
+      }
       // Only "Sync now" waits for the other machines, so only it can say how
       // that went.
-      const peers =
-        request.kind === "sync" ? report.peers : (get().report?.peers ?? []);
-      set({ report: { ...report, peers }, error: undefined });
+      if (request.kind !== "sync") peers = get().report?.peers ?? [];
+      set({
+        report: { ...report, peers },
+        machines,
+        error: failed || undefined,
+      });
       if (writes) for (const listener of changed) listener();
-      return true;
+      return !failed;
     } catch (failure) {
       set({ error: failureMessage(failure) });
       return false;

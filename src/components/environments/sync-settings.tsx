@@ -8,7 +8,7 @@ import {
   SyncLoading,
 } from "@/components/sync/controls";
 import { useSaving } from "@/hooks/use-saving";
-import { useSyncStore } from "@/stores/sync-store";
+import { everywhere, useSyncStore } from "@/stores/sync-store";
 
 const field =
   "rounded-lg border border-border bg-background px-2 py-1.5 text-xs";
@@ -71,11 +71,15 @@ export function SyncSettings() {
         <>
           <section className="space-y-2">
             <h2 className="text-lg font-semibold">
-              {t("settings.defaultsTitle")}
+              {everywhere()
+                ? t("settings.defaultsTitleAll")
+                : t("settings.defaultsTitle")}
             </h2>
             <div className={row}>
               <p className="min-w-60 flex-1 text-sm text-muted-foreground">
-                {t("settings.defaultsHelp")}
+                {everywhere()
+                  ? t("settings.defaultsHelpAll")
+                  : t("settings.defaultsHelp")}
               </p>
               <ModeSelect
                 label={t("settings.defaultsLabel")}
@@ -91,6 +95,26 @@ export function SyncSettings() {
             <p className="text-sm text-muted-foreground">
               {t("settings.remoteHelp")}
             </p>
+            {report.remote && !!report.remote_missing?.length && (
+              <p className="flex flex-wrap items-center gap-2 text-xs">
+                {t("settings.remoteMissing", {
+                  names: report.remote_missing.join(", "),
+                })}
+                <button
+                  type="button"
+                  className={button}
+                  disabled={busy}
+                  onClick={() =>
+                    track(
+                      "remote",
+                      send({ kind: "set_remote", url: report.remote }),
+                    )
+                  }
+                >
+                  {t("settings.connect")}
+                </button>
+              </p>
+            )}
             {report.remote ? (
               <div className={row}>
                 <code className="min-w-0 flex-1 truncate text-xs">

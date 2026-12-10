@@ -3,6 +3,12 @@ export type Mode = "untracked" | "subscribe" | "manual" | "automatic";
 /** The modes a person picks between; "untracked" only remains in old settings. */
 export const MODES: Mode[] = ["automatic", "manual", "subscribe"];
 
+/** Settings that differ between machines, when all of them are shown. */
+export type ModeShown = Mode | "mixed";
+
+/** Which machines a combined status speaks for. */
+export type Where = { names: string[]; all: boolean };
+
 export type Share = {
   kind: "local" | "all" | "selected";
   machines?: string[];
@@ -14,7 +20,7 @@ export type Setup = {
   profile: string | null;
   present: boolean;
   share: Share;
-  mode: Mode;
+  mode: ModeShown;
 };
 
 export type SyncFile = {
@@ -25,9 +31,10 @@ export type SyncFile = {
   size: number;
   own_share: boolean;
   share: Share;
-  own_mode: Mode | null;
-  mode: Mode;
+  own_mode: ModeShown | null;
+  mode: ModeShown;
   status: string;
+  where?: Where;
   error?: string;
   library_profile: string | null;
   root: string;
@@ -41,8 +48,9 @@ export type SyncItem = {
   kind: "skill" | "mcp";
   agent: string;
   name: string;
-  mode: Mode;
+  mode: ModeShown;
   status: string;
+  where?: Where;
   installed: boolean;
   enabled: boolean;
   shared_enabled: boolean;
@@ -79,15 +87,17 @@ export type ProfileExtension = {
   setup: string;
   kind: "skill" | "plugin";
   name: string;
-  enabled: boolean;
+  enabled: boolean | "mixed";
   builtin: boolean;
 };
 
 export type SyncReport = {
   items: SyncItem[];
   untracked: Candidate[];
-  default_mode: Mode;
+  default_mode: ModeShown;
   remote: string | null;
+  /** Machines without the remote copy that others have. */
+  remote_missing?: string[];
   revision: string;
   machine: string | null;
   machines: { id: string; name: string }[];

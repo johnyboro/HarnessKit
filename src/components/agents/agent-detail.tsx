@@ -2,7 +2,6 @@ import { FileSearch, FolderPlus, FolderSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useScope } from "@/hooks/use-scope";
-import { splitId } from "@/lib/all-environments";
 import { openDirectoryPicker, openFilePicker } from "@/lib/dialog";
 import { isDesktop } from "@/lib/transport";
 import {
@@ -48,11 +47,9 @@ export function AgentDetail() {
   const scopedCounts = useMemo<ExtensionCounts>(() => {
     const c: ExtensionCounts = { skill: 0, mcp: 0, plugin: 0, hook: 0, cli: 0 };
     if (!agent) return c;
+    const counted = new Set<string>();
     for (const ext of allExtensions) {
       if (!ext.agents.includes(agent.name)) continue;
-      // With all environments shown, count this machine's, like the files.
-      const owner = splitId(ext.id)?.environment;
-      if (ext.environments && owner !== "local") continue;
       const s = ext.scope;
       if (scope.type === "global" && s.type !== "global") continue;
       if (
@@ -60,6 +57,13 @@ export function AgentDetail() {
         !(s.type === "project" && s.path === scope.path)
       ) {
         continue;
+      }
+      // With all environments shown, one that several machines have is one.
+      if (ext.environments) {
+        const path = s.type === "global" ? "" : s.path;
+        const same = `${ext.kind}/${ext.name}/${path}`;
+        if (counted.has(same)) continue;
+        counted.add(same);
       }
       c[ext.kind] = (c[ext.kind] ?? 0) + 1;
     }

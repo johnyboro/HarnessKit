@@ -41,7 +41,9 @@ function AccessControl({
   const { t } = useTranslation("environments");
   const [saving, track] = useSaving<string>();
   const shown = saving ? saving.value : value;
-  const change = (access: string) => track(access, onChange(access));
+  const change = (access: string) => {
+    if (access !== "mixed") track(access, onChange(access));
+  };
   const values = ["allow", ...(codex ? [] : ["ask"]), "deny"] as Access[];
   return (
     <AppSelect
@@ -58,6 +60,9 @@ function AccessControl({
                 value: t(`share.access.${fallback}`),
               }),
         },
+        ...(shown === "mixed"
+          ? [{ value: "mixed", label: t("share.mode.mixed") }]
+          : []),
         ...values
           .filter((access) => !codex || access === "deny")
           .map((access) => ({

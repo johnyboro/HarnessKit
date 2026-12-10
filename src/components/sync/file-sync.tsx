@@ -6,14 +6,15 @@ import {
   setupName,
   thisMachine,
 } from "@/lib/sync";
-import { transport } from "@/lib/transport";
-import { failureMessage, useSyncStore } from "@/stores/sync-store";
+import { invokeOn, transport } from "@/lib/transport";
+import { everywhere, failureMessage, useSyncStore } from "@/stores/sync-store";
 import {
   button,
   ModeSelect,
   primary,
   ShareSelect,
   StatusChip,
+  useOnMachine,
 } from "./controls";
 
 type Review = {
@@ -36,6 +37,46 @@ const COMPARABLE = [
   "conflict",
 ];
 
+/** States where applying the shared version loses nothing made on a machine. */
+const INCOMING = ["ready_to_apply", "needs_trust", "needs_review"];
+
+/** Review one machine's copy; no `env` means the one being browsed. */
+function reviewOn(
+  env: string | undefined,
+  file: SyncFile,
+  kind: string,
+  sha256?: string | null,
+) {
+  const request = {
+    profile: file.library_profile,
+    path: file.path,
+    root: file.root,
+    native_profile: file.native_profile,
+    action: { kind, sha256 },
+  };
+  return env
+    ? invokeOn<Review>(env, "review_library_document", { request })
+    : transport<Review>("review_library_document", { request });
+}
+
+/** After one machine settled on a version, bring the others waiting for it. */
+async function applyElsewhere(key: string, done: string | undefined) {
+  const failed: string[] = [];
+  for (const machine of useSyncStore.getState().machines ?? []) {
+    const file = machine.report.files.find((entry) => entry.key === key);
+    if (machine.env === done || !file || !INCOMING.includes(file.status)) {
+      continue;
+    }
+    try {
+      const shown = await reviewOn(machine.env, file, "show_local");
+      await reviewOn(machine.env, file, "apply", shown.incoming_sha256);
+    } catch (failure) {
+      failed.push(`${machine.name}: ${failureMessage(failure)}`);
+    }
+  }
+  if (failed.length) throw new Error(failed.join("\n"));
+}
+
 function Version({ title, text }: { title: string; text: string }) {
   return (
     <div className="min-w-0">
@@ -48,24 +89,24 @@ function Version({ title, text }: { title: string; text: string }) {
 }
 
 /** Both versions of a file side by side, with the choices between them. */
-function Compare({ file }: { file: SyncFile }) {
+function Compare({
+  file,
+  env,
+  machine,
+}: {
+  file: SyncFile;
+  /** With all environments selected, the machine whose copy is reviewed. */
+  env?: string;
+  machine: string;
+}) {
   const { t } = useTranslation("environments");
-  const report = useSyncStore((s) => s.report);
   const send = useSyncStore((s) => s.send);
   const [views, setViews] = useState<Views>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
   const review = (kind: string, sha256?: string | null) =>
-    transport<Review>("review_library_document", {
-      request: {
-        profile: file.library_profile,
-        path: file.path,
-        root: file.root,
-        native_profile: file.native_profile,
-        action: { kind, sha256 },
-      },
-    });
+    reviewOn(env, file, kind, sha256);
 
   async function guarded(work: () => Promise<void>) {
     setBusy(true);
@@ -102,6 +143,10 @@ function Compare({ file }: { file: SyncFile }) {
       await review(kind, sha256);
       setViews(undefined);
       await send({ kind: "sync" });
+      if (everywhere()) {
+        await applyElsewhere(file.key, env);
+        await send({ kind: "list" });
+      }
     });
 
   if (!views) {
@@ -127,7 +172,6 @@ function Compare({ file }: { file: SyncFile }) {
   }
 
   const conflict = file.status === "conflict";
-  const machine = thisMachine(report) ?? t("share.thisComputer");
   const canShare = file.mode !== "subscribe";
   const { mine, shared, merge } = views;
   return (
@@ -210,10 +254,23 @@ export function FileSync({
   const setup = report.setups.find((entry) => entry.id === file.setup);
   const name = setupName(file.setup);
   const target = { setup: file.setup, path: file.path };
+  const onMachine = useOnMachine(report);
+  const machines = useSyncStore((s) => s.machines);
+  // The copy to compare: this machine's if it is waiting, else the first that is.
+  const waiting = everywhere()
+    ? machines
+        ?.map((machine) => ({
+          env: machine.env,
+          name: machine.name,
+          file: machine.report.files.find((entry) => entry.key === file.key),
+        }))
+        .find((entry) => entry.file && COMPARABLE.includes(entry.file.status))
+    : undefined;
+  const reviewed = everywhere() ? waiting?.file : file;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-        <StatusChip status={file.status} />
+        <StatusChip status={file.status} where={file.where} />
         <span className="flex flex-wrap items-center gap-2">
           {t("share.shareWith")}
           <ShareSelect
@@ -228,9 +285,7 @@ export function FileSync({
         </span>
         {file.library_profile && setup && (
           <span className="flex items-center gap-2">
-            {t("share.onMachine", {
-              machine: thisMachine(report) ?? t("share.thisComputer"),
-            })}
+            {onMachine}
             <ModeSelect
               label={t("share.modeFor", { name: file.path })}
               value={file.own_mode}
@@ -247,8 +302,15 @@ export function FileSync({
           {file.error}
         </p>
       )}
-      {file.library_profile && COMPARABLE.includes(file.status) && (
-        <Compare key={`${file.key}:${file.status}`} file={file} />
+      {reviewed?.library_profile && COMPARABLE.includes(reviewed.status) && (
+        <Compare
+          key={`${reviewed.key}:${reviewed.status}:${waiting?.env}`}
+          file={reviewed}
+          env={waiting?.env}
+          machine={
+            waiting?.name ?? thisMachine(report) ?? t("share.thisComputer")
+          }
+        />
       )}
     </div>
   );

@@ -53,6 +53,10 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
     </button>
   );
 
+  // Only one machine's copy can become the shared one.
+  const oneSource =
+    !("where" in item) || !item.where || item.where.names.length === 1;
+
   const actions = () => {
     if (!isTracked(item)) {
       return item.status === "deleted_elsewhere" ? (
@@ -81,6 +85,7 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
           <>
             {action("apply", t("share.useShared"))}
             {item.mode !== "subscribe" &&
+              oneSource &&
               action("publish", t("share.shareMine"), true)}
           </>
         );
@@ -89,6 +94,7 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
           <>
             {action("apply", t("share.useShared"))}
             {item.mode !== "subscribe" &&
+              oneSource &&
               action("publish", t("share.keepMine"))}
           </>
         );
@@ -100,7 +106,10 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <StatusChip status={item.status} />
+        <StatusChip
+          status={item.status}
+          where={"where" in item ? item.where : undefined}
+        />
         {item.builtin && (
           <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
             {t(`share.builtin.${item.builtin}`)}

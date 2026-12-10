@@ -180,7 +180,7 @@ export function ConfigFileEntry({
           )}
         </div>
         <span className="flex items-center gap-2 shrink-0 ml-2">
-          {synced && <StatusChip status={synced.status} />}
+          {synced && <StatusChip status={synced.status} where={synced.where} />}
           {!file.is_dir && (
             <span className="text-[11px] text-muted-foreground">
               {sizeLabel}

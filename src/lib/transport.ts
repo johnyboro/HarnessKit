@@ -51,6 +51,19 @@ export async function transport<T>(
   return httpInvoke<T>(command, args, target);
 }
 
+/** Call a command on one environment, whichever is selected. Web only. */
+export function invokeOn<T>(
+  environment: string,
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  return httpInvoke<T>(
+    command,
+    args,
+    environment === "local" ? undefined : environment,
+  );
+}
+
 /** Settings keyed by name rather than id: set them everywhere. */
 const FAN_OUT_COMMANDS = new Set(["set_agent_enabled"]);
 

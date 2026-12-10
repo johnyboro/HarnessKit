@@ -6,11 +6,13 @@ import { useSaving } from "@/hooks/use-saving";
 import {
   MODES,
   type Mode,
+  type ModeShown,
   type Share,
   type SyncReport,
   thisMachine,
+  type Where,
 } from "@/lib/sync";
-import { useSyncStore } from "@/stores/sync-store";
+import { everywhere, useSyncStore } from "@/stores/sync-store";
 import { MachinePicker } from "./machine-picker";
 
 export const button =
@@ -45,18 +47,47 @@ const TONE: Record<string, string> = {
   muted: "bg-muted text-muted-foreground",
 };
 
-export function StatusChip({ status }: { status: string }) {
+export function StatusChip({
+  status,
+  where,
+}: {
+  status: string;
+  /** Set when the status speaks for several machines. */
+  where?: Where;
+}) {
   const { t } = useTranslation("environments");
   const report = useSyncStore((s) => s.report);
   // "Here" means nothing while several machines are on screen, so name it.
-  const machine = thisMachine(report) ?? t("share.thisComputer");
+  const machine = where
+    ? where.all
+      ? t("share.allMachines")
+      : where.names.join(", ")
+    : (thisMachine(report) ?? t("share.thisComputer"));
+  let label: string =
+    everywhere() && (status === "local" || status === "new")
+      ? t("share.notShared")
+      : t(`share.status.${status}` as "share.status.current", { machine });
+  // Say which machines when only some are in this state.
+  if (where && !where.all && !label.includes(machine) && TONES[status]) {
+    if (TONES[status] !== "ok") label = `${label} · ${machine}`;
+  }
   return (
     <span
       className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${TONE[TONES[status] ?? "muted"]}`}
     >
-      {t(`share.status.${status}` as "share.status.current", { machine })}
+      {label}
     </span>
   );
+}
+
+/** What a setting kept by each machine is for: one of them, or all. */
+export function useOnMachine(report: SyncReport | undefined) {
+  const { t } = useTranslation("environments");
+  return everywhere()
+    ? t("share.onAll")
+    : t("share.onMachine", {
+        machine: thisMachine(report) ?? t("share.thisComputer"),
+      });
 }
 
 /** Space that is kept while the library is read for the first time. */
@@ -93,14 +124,14 @@ export function ModeSelect({
   onChange,
 }: {
   label: string;
-  value: Mode | null;
+  value: ModeShown | null;
   /** When set, an extra choice follows this setup's mode. */
-  inherited?: { setup: string; mode: Mode };
+  inherited?: { setup: string; mode: ModeShown };
   disabled?: boolean;
   onChange: Change<Mode | null>;
 }) {
   const { t } = useTranslation("environments");
-  const [saving, track] = useSaving<Mode | null>();
+  const [saving, track] = useSaving<ModeShown | null>();
   const shown = saving ? saving.value : value;
   const options = [
     ...(inherited
@@ -117,6 +148,10 @@ export function ModeSelect({
     ...(value === "untracked"
       ? [{ value: "untracked", label: t("share.mode.untracked") }]
       : []),
+    // The machines disagree; picking anything else settles it.
+    ...(value === "mixed"
+      ? [{ value: "mixed", label: t("share.mode.mixed") }]
+      : []),
     ...MODES.map((mode) => ({ value: mode, label: t(`share.mode.${mode}`) })),
   ];
   return (
@@ -128,6 +163,7 @@ export function ModeSelect({
         disabled={disabled}
         saving={!!saving}
         onChange={(next) => {
+          if (next === "mixed") return;
           const mode = (next || null) as Mode | null;
           track(mode, onChange(mode));
         }}
@@ -193,9 +229,11 @@ export function ShareSelect({
     { value: "selected", label: t("share.selected") },
     {
       value: "local",
-      label: t("share.local", {
-        machine: thisMachine(report) ?? t("share.thisComputer"),
-      }),
+      label: everywhere()
+        ? t("share.notShared")
+        : t("share.local", {
+            machine: thisMachine(report) ?? t("share.thisComputer"),
+          }),
     },
   ];
   return (

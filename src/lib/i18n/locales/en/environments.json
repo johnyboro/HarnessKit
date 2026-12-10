@@ -33,6 +33,9 @@
     "defaultsTitle": "New on this machine",
     "defaultsHelp": "How this machine follows a setup you have not chosen a mode for. Change it per setup on the Agents page.",
     "defaultsLabel": "Default sync mode",
+    "defaultsTitleAll": "New on all machines",
+    "defaultsHelpAll": "How machines follow a setup you have not chosen a mode for. Change it per setup on the Agents page.",
+    "remoteMissing": "Not connected on {{names}}.",
     "syncNow": "Sync now",
     "syncing": "Syncing…",
     "peerFailed": "Could not sync with {{name}}: {{reason}}",
@@ -56,13 +59,15 @@
       "automatic": "Auto",
       "manual": "Ask first",
       "subscribe": "Receive only",
-      "untracked": "Off"
+      "untracked": "Off",
+      "mixed": "Mixed"
     },
     "modeHelp": {
       "automatic": "Changes are sent and received without asking.",
       "manual": "Nothing is sent or received until you approve it.",
       "subscribe": "Changes arrive without asking. Nothing is sent from this machine.",
-      "untracked": "Syncing is off."
+      "untracked": "Syncing is off.",
+      "mixed": "Machines differ. Pick a mode to set it on all of them."
     },
     "setupLocal": "{{name}} stays on {{machine}}. Share it to sync its files, skills and MCP servers.",
     "confirmStop": "Stop sharing {{name}}? Every machine keeps its copy, but they will no longer be kept in step.",
@@ -153,6 +158,10 @@
     "loading": "Loading sync settings…",
     "saving": "Saving…",
     "onMachine": "On {{machine}}",
+    "onAll": "On all machines",
+    "allMachines": "all machines",
+    "notShared": "Not shared",
+    "setupNotShared": "{{name}} is not shared; each machine keeps its own. Share it to sync its files, skills and MCP servers.",
     "thisComputer": "this machine",
     "pickMachines": "Choose machines",
     "machineCount": "{{count}} machines",
@@ -161,7 +170,7 @@
     "manage": "Show list",
     "hideList": "Hide list",
     "viewing": "Showing the files on {{machine}}.",
-    "viewingAll": "Showing the files on {{machine}}. To see another machine's files, pick it in the sidebar.",
+    "viewingAll": "Changes here apply to all machines. File contents are shown from {{machine}}.",
     "allBuiltin": "Everything here is built in.",
     "enabled": "Enabled",
     "disabled": "Disabled",
