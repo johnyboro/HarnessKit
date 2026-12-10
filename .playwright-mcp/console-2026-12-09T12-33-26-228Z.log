@@ -1,2 +1,0 @@
-[     293ms] [ERROR] Failed to load resource: the server responded with a status of 401 (Unauthorized) @ http://100.108.17.75:7070/api/scan_and_sync:1
-[     298ms] [ERROR] Failed to scan and sync: HTTP 401 @ http://100.108.17.75:7070/assets/index-gdCFASiz.js:67
