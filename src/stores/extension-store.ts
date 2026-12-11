@@ -222,8 +222,29 @@ async function forgetEverywhere(deleted: Extension[], left: Extension[]) {
       }),
     ),
   );
-  for (const key of keys) {
-    await useSyncStore.getState().send({ kind: "delete", key });
+  if (keys.size > 0) {
+    await useSyncStore.getState().send({ kind: "delete", keys: [...keys] });
+  }
+}
+
+/** Delete files, then forget them, without offering a half done delete as a
+ *  decision in between. */
+async function whileLeaving<T>(items: Extension[], work: () => Promise<T>) {
+  if (getEnvironmentTarget() !== ALL_TARGET) return work();
+  const keys = items.flatMap((e) => itemKeys(e.kind, e.name, e.agents));
+  const mark = (add: boolean) => {
+    const leaving = new Set(useSyncStore.getState().leaving);
+    for (const key of keys) {
+      if (add) leaving.add(key);
+      else leaving.delete(key);
+    }
+    useSyncStore.setState({ leaving });
+  };
+  mark(true);
+  try {
+    return await work();
+  } finally {
+    mark(false);
   }
 }
 
@@ -588,32 +609,34 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
     if (!pending) return;
     clearTimeout(pending.timer);
     set({ pendingDelete: null });
-    const failure = await runPendingDeletes(pending.ids);
-    if (failure) {
-      set((s) => ({ extensions: [...s.extensions, ...pending.extensions] }));
-      toast.error(
-        i18n.t("extensions:detail.deleteFailedReason", {
-          name: pending.extensions[0]?.name ?? "",
-          msg: parseError(failure).message,
-        }),
-      );
-      return;
-    }
-    // Remove CLI binary only on full uninstall (CLI parent is in the set, not just children)
-    for (const ext of pending.extensions) {
-      if (
-        ext.kind === "cli" &&
-        !ext.cli_parent_id &&
-        ext.cli_meta?.binary_path
-      ) {
-        await api
-          .uninstallCliBinary(ext.cli_meta.binary_path)
-          .catch((e) => console.error("Failed to remove CLI binary:", e));
+    await whileLeaving(pending.extensions, async () => {
+      const failure = await runPendingDeletes(pending.ids);
+      if (failure) {
+        set((s) => ({ extensions: [...s.extensions, ...pending.extensions] }));
+        toast.error(
+          i18n.t("extensions:detail.deleteFailedReason", {
+            name: pending.extensions[0]?.name ?? "",
+            msg: parseError(failure).message,
+          }),
+        );
+        return;
       }
-    }
-    await forgetEverywhere(pending.extensions, get().extensions);
-    // Rescan so partially-deleted CLIs are re-discovered with remaining agents
-    await get().rescanAndFetch();
+      // Remove CLI binary only on full uninstall (CLI parent is in the set, not just children)
+      for (const ext of pending.extensions) {
+        if (
+          ext.kind === "cli" &&
+          !ext.cli_parent_id &&
+          ext.cli_meta?.binary_path
+        ) {
+          await api
+            .uninstallCliBinary(ext.cli_meta.binary_path)
+            .catch((e) => console.error("Failed to remove CLI binary:", e));
+        }
+      }
+      await forgetEverywhere(pending.extensions, get().extensions);
+      // Rescan so partially-deleted CLIs are re-discovered with remaining agents
+      await get().rescanAndFetch();
+    });
   },
 
   async checkUpdates() {
@@ -790,7 +813,13 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
     const prev = get().pendingDelete;
     if (prev) {
       clearTimeout(prev.timer);
-      const failure = await runPendingDeletes(prev.ids);
+      const failure = await whileLeaving(prev.extensions, async () => {
+        const failed = await runPendingDeletes(prev.ids);
+        if (!failed) {
+          await forgetEverywhere(prev.extensions, get().extensions);
+        }
+        return failed;
+      });
       if (failure) {
         // Same contract as confirmDelete: the earlier rows were removed
         // optimistically too, so a refusal has to put them back.
@@ -801,8 +830,6 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
             msg: parseError(failure).message,
           }),
         );
-      } else {
-        await forgetEverywhere(prev.extensions, get().extensions);
       }
     }
     const timer = setTimeout(() => {
@@ -829,24 +856,26 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
         toDelete.push(...group.instances);
       }
     }
-    const results = await Promise.allSettled(
-      toDelete.map((e) => api.deleteExtension(e.id)),
-    );
-    const deleted = toDelete.filter(
-      (_, i) => results[i].status === "fulfilled",
-    );
-    const failure = results.find((r) => r.status === "rejected");
-    if (failure && failure.status === "rejected") {
-      toast.error(parseError(failure.reason).message);
-    }
-    const gone = new Set(deleted.map((e) => e.id));
-    set((s) => ({
-      extensions: s.extensions.filter((e) => !gone.has(e.id)),
-      selectedIds: new Set(),
-      selectedId: null,
-    }));
-    await forgetEverywhere(deleted, get().extensions);
-    await get().rescanAndFetch();
+    await whileLeaving(toDelete, async () => {
+      const results = await Promise.allSettled(
+        toDelete.map((e) => api.deleteExtension(e.id)),
+      );
+      const deleted = toDelete.filter(
+        (_, i) => results[i].status === "fulfilled",
+      );
+      const failure = results.find((r) => r.status === "rejected");
+      if (failure && failure.status === "rejected") {
+        toast.error(parseError(failure.reason).message);
+      }
+      const gone = new Set(deleted.map((e) => e.id));
+      set((s) => ({
+        extensions: s.extensions.filter((e) => !gone.has(e.id)),
+        selectedIds: new Set(),
+        selectedId: null,
+      }));
+      await forgetEverywhere(deleted, get().extensions);
+      await get().rescanAndFetch();
+    });
     return kept;
   },
 

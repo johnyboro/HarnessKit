@@ -22,6 +22,8 @@ interface SyncState {
   /** The same, whichever environment is selected, for views that compare. */
   overview?: MachineReport[];
   loadOverview: () => Promise<void>;
+  /** Being deleted from every machine, so nothing about them needs deciding. */
+  leaving: ReadonlySet<string>;
   /** Make changes on particular machines, one after another. */
   act: (steps: Step[]) => Promise<boolean>;
   error?: string;
@@ -104,7 +106,7 @@ export const useSyncStore = create<SyncState>((set, get) => {
           const holds = [
             ...machine.report.items,
             ...machine.report.untracked,
-          ].some((item) => item.key === request.key);
+          ].some((item) => (request.keys as string[]).includes(item.key));
           if (machine.env !== "local" && holds) {
             await tell(machine.env, request);
           }
@@ -214,6 +216,7 @@ export const useSyncStore = create<SyncState>((set, get) => {
   };
   return {
     showBuiltin: false,
+    leaving: new Set(),
     setShowBuiltin: (showBuiltin) => set({ showBuiltin }),
     load: async () => {
       await send({ kind: "list" });

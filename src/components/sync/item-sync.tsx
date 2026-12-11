@@ -41,7 +41,9 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
           send(
             kind === "track"
               ? { kind, keys: [item.key] }
-              : { kind, key: item.key },
+              : kind === "delete"
+                ? { kind, keys: [item.key] }
+                : { kind, key: item.key },
           ),
         );
       }}
@@ -167,6 +169,7 @@ export function ItemList({ items }: { items: (SyncItem | Candidate)[] }) {
 /** Things other machines have that need a decision here, and failed sync. */
 export function PendingItems({ report }: { report: SyncReport }) {
   const { t } = useTranslation("environments");
+  const leaving = useSyncStore((s) => s.leaving);
   const waiting = [
     ...report.items.filter((item) =>
       ["new_from_library", "removed_here"].includes(item.status),
@@ -174,7 +177,7 @@ export function PendingItems({ report }: { report: SyncReport }) {
     ...report.untracked.filter(
       (item) => item.status === "deleted_elsewhere" || item.error,
     ),
-  ];
+  ].filter((item) => !leaving.has(item.key));
   if (waiting.length === 0) return null;
   return (
     <details className="rounded-xl border border-sky-500/30 bg-sky-500/5">

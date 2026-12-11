@@ -154,9 +154,9 @@ pub enum ItemRequest {
         #[serde(default)]
         mode: Option<SyncPolicy>,
     },
-    /// Delete a skill here and for every machine that shares it.
+    /// Delete skills here and for every machine that shares them.
     Delete {
-        key: String,
+        keys: Vec<String>,
     },
     /// Put a backed up skill back on this machine.
     Restore {
@@ -1385,14 +1385,17 @@ impl Library {
                     cycle.apply_enabled(&key)?;
                 }
                 ItemRequest::Publish { key } => cycle.publish(&key)?,
-                ItemRequest::Delete { key } => {
-                    parse_key(&key)?;
-                    if cycle.shared.items.contains_key(&key) {
-                        cycle.delete_shared(&key)?;
-                    }
-                    // An MCP server's definition stays in its app's config.
-                    if key.starts_with("skill/") && cycle.rows.contains_key(&key) {
-                        cycle.remove_here(&key)?;
+                ItemRequest::Delete { keys } => {
+                    for key in keys {
+                        parse_key(&key)?;
+                        if cycle.shared.items.contains_key(&key) {
+                            cycle.delete_shared(&key)?;
+                        }
+                        // An MCP server's definition stays in its app's config.
+                        if key.starts_with("skill/") && cycle.rows.contains_key(&key) {
+                            cycle.remove_here(&key)?;
+                            cycle.refresh_rows()?;
+                        }
                     }
                 }
                 ItemRequest::Restore { id } => cycle.restore(&id)?,
