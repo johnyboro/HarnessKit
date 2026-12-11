@@ -1,6 +1,7 @@
 //! Profile-aware inventory and identities for the distributed library.
 
 mod agent_rules;
+mod backups;
 mod bindings;
 mod builtin;
 mod codex_mcp;
@@ -25,6 +26,7 @@ mod skill_deployment;
 mod skill_groups;
 
 pub use agent_rules::{Access, AccessKind, AgentRules};
+pub use backups::{Backup, save_extension as back_up_extension};
 pub use bindings::{Binding, BindingRequest, Reconciliation};
 pub use documents::{
     DocumentAction, DocumentReport, DocumentRequest, DocumentReview, DocumentStatus,

@@ -171,6 +171,11 @@ export function combine(reports: MachineReport[]): SyncReport {
         mcp: rules(held.map((e) => ({ name: e.name, value: e.value.mcp }))),
       }),
     ),
+    backups: reports
+      .flatMap(({ env, name, report }) =>
+        (report.backups ?? []).map((b) => ({ ...b, env, machine: name })),
+      )
+      .sort((a, b) => b.created.localeCompare(a.created)),
     builtin_plugins: [
       ...new Set(reports.flatMap((r) => r.report.builtin_plugins)),
     ],

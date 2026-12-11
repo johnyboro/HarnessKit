@@ -11,6 +11,7 @@ import {
 } from "@/components/sync/controls";
 import { FileSync } from "@/components/sync/file-sync";
 import { ItemSync } from "@/components/sync/item-sync";
+import { MissingPanel } from "@/components/sync/missing-panel";
 import { useSaving } from "@/hooks/use-saving";
 import {
   type AgentRules,
@@ -178,6 +179,7 @@ export function SetupPanel({
   return (
     <div className="mb-6 space-y-4">
       <SetupSharing setup={setup} report={report} />
+      <MissingPanel setupId={setupId} />
       {agents.length > 0 && (
         <section className="space-y-2">
           <h3 className={heading}>{t("share.elsewhere")}</h3>
@@ -412,8 +414,9 @@ export function ProfileDetail({ setupId }: { setupId: string }) {
               {t("share.noProfile", { name: setup.profile })}
             </p>
           )}
-          <div className="mb-6">
+          <div className="mb-6 space-y-4">
             <SetupSharing setup={setup} report={report} />
+            <MissingPanel setupId={setupId} />
           </div>
           {CONFIG_CATEGORY_ORDER.map((category) => (
             <ConfigSection

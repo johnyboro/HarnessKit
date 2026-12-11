@@ -8,6 +8,7 @@ import { ExtensionFilters } from "@/components/extensions/extension-filters";
 import { ExtensionTable } from "@/components/extensions/extension-table";
 import { PendingItems } from "@/components/sync/item-sync";
 import { useScope } from "@/hooks/use-scope";
+import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
 import { useAgentStore } from "@/stores/agent-store";
 import { inScope } from "@/stores/extension-helpers";
 import { useExtensionStore } from "@/stores/extension-store";
@@ -124,6 +125,8 @@ export default function ExtensionsPage() {
   const selectedId = useExtensionStore((s) => s.selectedId);
   const selectedIds = useExtensionStore((s) => s.selectedIds);
   const batchToggle = useExtensionStore((s) => s.batchToggle);
+  const deleteSelected = useExtensionStore((s) => s.deleteSelected);
+  const [deleting, setDeleting] = useState(false);
   const checkUpdates = useExtensionStore((s) => s.checkUpdates);
   const checkingUpdates = useExtensionStore((s) => s.checkingUpdates);
   const updateAll = useExtensionStore((s) => s.updateAll);
@@ -277,6 +280,38 @@ export default function ExtensionsPage() {
                 className="rounded-lg bg-muted px-3 py-1 text-xs text-muted-foreground hover:bg-primary/10 hover:text-foreground"
               >
                 {t("page.disable")}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  const names = selectedGroups.map((g) => g.name).join(", ");
+                  const question =
+                    getEnvironmentTarget() === ALL_TARGET
+                      ? t("page.confirmDeleteEverywhere", {
+                          count: selectedGroups.length,
+                          names,
+                        })
+                      : t("page.confirmDelete", {
+                          count: selectedGroups.length,
+                          names,
+                        });
+                  if (!window.confirm(question)) return;
+                  setDeleting(true);
+                  try {
+                    const kept = await deleteSelected();
+                    if (kept.length > 0) {
+                      toast.warning(
+                        t("page.notDeleted", { names: kept.join(", ") }),
+                      );
+                    }
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+                className="rounded-lg px-3 py-1 text-xs text-destructive bg-destructive/10 hover:bg-destructive/20 disabled:opacity-50"
+              >
+                {deleting ? t("page.deleting") : t("page.deleteSelected")}
               </button>
               <button
                 onClick={() => setShowBulkInstall(true)}

@@ -401,6 +401,12 @@ export default function MarketplacePage() {
     if (tab !== "skill") setTab("skill");
     handleQueryChange(value);
   };
+  // `?q=` opens a search, as the "missing skill" warning does.
+  const asked = searchParams.get("q");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new question starts a search
+  useEffect(() => {
+    if (asked) searchDiscover(asked);
+  }, [asked]);
   const handleInstall = async (
     item: MarketplaceItem,
     targetAgent: string,

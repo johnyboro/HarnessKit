@@ -3,6 +3,7 @@ import { AlertTriangle, FolderOpen, Link, Loader2, Trash2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
 import type {
   ExtensionContent as ExtContent,
   Extension,
@@ -324,6 +325,11 @@ export function DeleteDialog({
           <p className="text-xs text-muted-foreground">
             {isSingle ? t("delete.permanentlyDelete") : t("delete.selectItems")}
           </p>
+          {getEnvironmentTarget() === ALL_TARGET && (
+            <p className="text-xs font-medium text-destructive">
+              {t("delete.everywhere")}
+            </p>
+          )}
 
           <div className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-2.5">
             {/* All Items toggle */}

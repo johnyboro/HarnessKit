@@ -124,7 +124,7 @@
       "plugin": "Plugin"
     },
     "sharedFolder": "Shared skills folder",
-    "waiting": "From your other machines: {{count}} to decide",
+    "waiting": "Needs your decision: {{count}}",
     "compare": "Compare versions",
     "hide": "Hide",
     "mine": "On {{machine}}",
@@ -176,6 +176,32 @@
     "disabled": "Disabled",
     "toggle": "Switch {{name}} on or off",
     "onlyOn": "{{state}} · {{where}}",
-    "someMachines": "{{on}} of {{total}} machines"
+    "someMachines": "{{on}} of {{total}} machines",
+    "eachMachine": "On each machine",
+    "machine": "Machine",
+    "installedState": "Installed",
+    "missingHere": "Not installed",
+    "noFile": "Not there",
+    "missing": {
+      "title": "Missing skills and MCP servers",
+      "skill": "{{machine}} lacks the skill {{name}}",
+      "mcp": "{{machine}} lacks the MCP server {{name}}",
+      "install": "Install",
+      "share": "Install from {{from}}",
+      "copy": "Copy from {{agent}}",
+      "marketplace": "Find in Marketplace",
+      "onOther": "{{from}} has it; add it on {{machine}}",
+      "smithery": "Look on Smithery"
+    }
+  },
+  "backups": {
+    "title": "Backups",
+    "help": "Skills are copied here before they are removed or replaced.",
+    "none": "Nothing has been removed or replaced.",
+    "restore": "Restore",
+    "restoring": "Restoring…",
+    "confirm": "Restore {{name}}? Anything there now is backed up first.",
+    "showAll": "Show all {{count}}",
+    "showFewer": "Show fewer"
   }
 }

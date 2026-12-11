@@ -16,6 +16,7 @@ import {
   StatusChip,
   useOnMachine,
 } from "./controls";
+import { FileMachines } from "./machine-table";
 
 type Review = {
   status: string;
@@ -297,6 +298,7 @@ export function FileSync({
           </span>
         )}
       </div>
+      <FileMachines fileKey={file.key} />
       {file.error && (
         <p role="alert" className="text-xs text-destructive">
           {file.error}

@@ -43,9 +43,14 @@ pub async fn toggle_extension(
 pub async fn delete_extension(state: State<'_, AppState>, id: String) -> Result<(), HkError> {
     let store = state.store.clone();
     let adapters = state.adapters.clone();
-    tauri::async_runtime::spawn_blocking(move || service::delete_extension(&store, &adapters, &id))
-        .await
-        .map_err(|e| HkError::Internal(e.to_string()))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = hk_core::home_dir().join(".harnesskit");
+        hk_core::distributed::back_up_extension(&data_dir, &store, &adapters, &id)
+            .map_err(|e| HkError::Internal(format!("Could not back it up: {e:#}")))?;
+        service::delete_extension(&store, &adapters, &id)
+    })
+    .await
+    .map_err(|e| HkError::Internal(e.to_string()))?
 }
 
 /// Remove a CLI binary file. Called by frontend only during full CLI uninstall.

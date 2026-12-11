@@ -158,6 +158,10 @@ pub enum ItemRequest {
     Delete {
         key: String,
     },
+    /// Put a backed up skill back on this machine.
+    Restore {
+        id: String,
+    },
     /// Allow or block a skill or MCP server for one agent file.
     SetAccess {
         setup: String,
@@ -200,6 +204,7 @@ pub struct Candidate {
     pub builtin: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -225,6 +230,8 @@ pub struct ItemsReport {
     pub builtin_plugins: Vec<String>,
     /// What each named Hermes profile has; these are not in the extension list.
     pub profile_extensions: Vec<ProfileExtension>,
+    /// Skills that were removed or replaced here, newest first.
+    pub backups: Vec<super::backups::Backup>,
 }
 
 #[derive(Debug, Serialize)]
@@ -756,13 +763,7 @@ impl Cycle<'_> {
             }
         }
         if target.exists() {
-            let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
-            let backup = self
-                .library
-                .data_dir()
-                .join(format!("backups/skills/{agent}-{name}.{stamp}"));
-            fs::create_dir_all(&backup)?;
-            copy_tree(&target, &backup, false)?;
+            super::backups::save(self.library.data_dir(), agent, name, &target)?;
             copy_tree(&target, &fresh, true)?;
             fs::rename(&target, staging.path().join("old"))?;
         }
@@ -780,13 +781,7 @@ impl Cycle<'_> {
             .get(key)
             .and_then(|row| row.dir.clone())
             .context("That skill is not installed here")?;
-        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
-        let backup = self
-            .library
-            .data_dir()
-            .join(format!("backups/skills/{agent}-{name}.{stamp}"));
-        fs::create_dir_all(&backup)?;
-        copy_tree(&dir, &backup, false)?;
+        super::backups::save(self.library.data_dir(), agent, name, &dir)?;
         // A linked skill loses the link only; the folder it points to stays.
         if fs::symlink_metadata(&dir)?.file_type().is_symlink() {
             fs::remove_file(&dir)?;
@@ -897,6 +892,18 @@ impl Cycle<'_> {
             }
             _ => "not_installed",
         })
+    }
+
+    fn restore(&mut self, id: &str) -> Result<()> {
+        let key = super::backups::restore(self.library.data_dir(), id)?;
+        self.changed = true;
+        self.refresh_rows()?;
+        // One deleted from the library goes back into it, or the next sync
+        // would remove it again.
+        if self.shared.deleted.contains_key(&key) && self.rows.contains_key(&key) {
+            self.publish(&key)?;
+        }
+        Ok(())
     }
 
     /// Bring the on/off state here in line with what is wanted.
@@ -1115,6 +1122,7 @@ impl Cycle<'_> {
                 }
             }
             candidates.push(Candidate {
+                enabled: self.rows[key].enabled,
                 key: key.clone(),
                 kind: kind.into(),
                 agent: agent.into(),
@@ -1195,6 +1203,7 @@ impl Cycle<'_> {
             agents: Vec::new(),
             builtin_plugins: Vec::new(),
             profile_extensions: Vec::new(),
+            backups: Vec::new(),
         })
     }
 }
@@ -1381,10 +1390,12 @@ impl Library {
                     if cycle.shared.items.contains_key(&key) {
                         cycle.delete_shared(&key)?;
                     }
-                    if cycle.rows.contains_key(&key) {
+                    // An MCP server's definition stays in its app's config.
+                    if key.starts_with("skill/") && cycle.rows.contains_key(&key) {
                         cycle.remove_here(&key)?;
                     }
                 }
+                ItemRequest::Restore { id } => cycle.restore(&id)?,
                 ItemRequest::SetEnabled { key, enabled } => cycle.set_enabled(&key, enabled)?,
                 ItemRequest::SetProfileExtension {
                     setup,
@@ -1403,6 +1414,7 @@ impl Library {
         report.agents = super::agent_rules::collect(&files);
         report.setups = setups;
         report.files = files;
+        report.backups = super::backups::list(self.data_dir());
         Ok(report)
     }
 

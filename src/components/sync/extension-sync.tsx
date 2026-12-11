@@ -10,6 +10,7 @@ import {
 import type { GroupedExtension } from "@/lib/types";
 import { useSyncStore } from "@/stores/sync-store";
 import { ItemSync } from "./item-sync";
+import { ItemMachines } from "./machine-table";
 
 function useItems(group: GroupedExtension) {
   const report = useSyncStore((s) => s.report);
@@ -65,9 +66,9 @@ const blocks = (agent: AgentRules, kind: string, name: string) => {
 /** The sync section of an extension's details. */
 export function ExtensionSync({ group }: { group: GroupedExtension }) {
   const { t } = useTranslation("environments");
-  const { report, found } = useItems(group);
+  const { report, keys, found } = useItems(group);
   const error = useSyncStore((s) => s.error);
-  if (!report || found.length === 0) return null;
+  if (!report || keys.length === 0) return null;
   const blocked = report.agents
     .filter(
       (agent) =>
@@ -92,6 +93,7 @@ export function ExtensionSync({ group }: { group: GroupedExtension }) {
           </li>
         ))}
       </ul>
+      <ItemMachines keys={keys} />
       {blocked.length > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
           {t("share.blockedFor", { names: blocked.join(", ") })}

@@ -1,6 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { Backups } from "@/components/sync/backups";
 import {
   button,
   ModeSelect,
@@ -173,6 +174,7 @@ export function SyncSettings() {
               </form>
             )}
           </section>
+          <Backups />
         </>
       )}
     </>

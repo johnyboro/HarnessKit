@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { isVendorBaseline } from "@/lib/agent-capabilities";
+import { splitId } from "@/lib/all-environments";
 import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
 import { parseError } from "@/lib/error-types";
 import i18n from "@/lib/i18n";
@@ -157,6 +159,8 @@ interface ExtensionState {
   updateExtension: (id: string) => Promise<boolean>;
   updateAll: () => Promise<number>;
   deleteInstances: (groupKey: string, ids: string[]) => Promise<void>;
+  /** Delete every copy of the selected rows. Returns the names left alone. */
+  deleteSelected: () => Promise<string[]>;
   grouped: () => GroupedExtension[];
   filtered: () => GroupedExtension[];
 }
@@ -187,6 +191,55 @@ async function rememberEverywhere(toggled: Extension[], enabled: boolean) {
       toast.error(parseError(failure).message);
     }
   }
+}
+
+/** With all environments selected, deleting also takes the item out of the
+ *  library, so no machine is offered it again. */
+async function forgetEverywhere(deleted: Extension[], left: Extension[]) {
+  if (getEnvironmentTarget() !== ALL_TARGET) return;
+  const gone = deleted.filter(
+    (e) =>
+      (e.kind === "skill" || e.kind === "mcp") && e.scope.type === "global",
+  );
+  if (gone.length === 0) return;
+  if (!useSyncStore.getState().report) await useSyncStore.getState().load();
+  const held = new Set(
+    useSyncStore.getState().report?.items.map((item) => item.key),
+  );
+  const keys = new Set(
+    gone.flatMap((e) =>
+      itemKeys(e.kind, e.name, e.agents).filter((key) => {
+        const agent = key.split("/")[1];
+        // A copy that was kept keeps its place in the library.
+        const kept = left.some(
+          (other) =>
+            other.kind === e.kind &&
+            other.name === e.name &&
+            other.scope.type === "global" &&
+            (agent === "shared" || other.agents.includes(agent)),
+        );
+        return held.has(key) && !kept;
+      }),
+    ),
+  );
+  for (const key of keys) {
+    await useSyncStore.getState().send({ kind: "delete", key });
+  }
+}
+
+/** The chosen copies, plus the same agents' copies on environments the choice
+ *  did not reach: their folders can differ from this machine's. */
+function acrossEnvironments(instances: Extension[], ids: Set<string>) {
+  const chosen = instances.filter((e) => ids.has(e.id));
+  if (getEnvironmentTarget() !== ALL_TARGET) return chosen;
+  const owner = (e: Extension) => splitId(e.id)?.environment;
+  const reached = new Set(chosen.map(owner));
+  const agents = new Set(chosen.flatMap((e) => e.agents));
+  return instances.filter(
+    (e) =>
+      ids.has(e.id) ||
+      (!reached.has(owner(e)) && e.agents.some((a) => agents.has(a))),
+  );
 }
 
 let builtinInput: [GroupedExtension[], SyncReport | undefined, boolean];
@@ -558,6 +611,7 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
           .catch((e) => console.error("Failed to remove CLI binary:", e));
       }
     }
+    await forgetEverywhere(pending.extensions, get().extensions);
     // Rescan so partially-deleted CLIs are re-discovered with remaining agents
     await get().rescanAndFetch();
   },
@@ -723,8 +777,7 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
       return;
     }
 
-    const idSet = new Set(instanceIds);
-    toDelete = group.instances.filter((e) => idSet.has(e.id));
+    toDelete = acrossEnvironments(group.instances, new Set(instanceIds));
 
     if (toDelete.length === 0) return;
     const ids = new Set(toDelete.map((e) => e.id));
@@ -748,6 +801,8 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
             msg: parseError(failure).message,
           }),
         );
+      } else {
+        await forgetEverywhere(prev.extensions, get().extensions);
       }
     }
     const timer = setTimeout(() => {
@@ -759,6 +814,40 @@ export const useExtensionStore = create<ExtensionState>((set, get) => ({
         });
     }, 5000);
     set({ pendingDelete: { ids, extensions: toDelete, timer } });
+  },
+
+  async deleteSelected() {
+    const kept: string[] = [];
+    const toDelete: Extension[] = [];
+    const vendor = Object.values(vendorBaselineByAgent()).flat();
+    for (const group of get().grouped()) {
+      if (!get().selectedIds.has(group.groupKey)) continue;
+      // A CLI has its own uninstall, and what ships with an app stays.
+      if (group.kind === "cli" || isVendorBaseline(group.pack, vendor)) {
+        kept.push(group.name);
+      } else {
+        toDelete.push(...group.instances);
+      }
+    }
+    const results = await Promise.allSettled(
+      toDelete.map((e) => api.deleteExtension(e.id)),
+    );
+    const deleted = toDelete.filter(
+      (_, i) => results[i].status === "fulfilled",
+    );
+    const failure = results.find((r) => r.status === "rejected");
+    if (failure && failure.status === "rejected") {
+      toast.error(parseError(failure.reason).message);
+    }
+    const gone = new Set(deleted.map((e) => e.id));
+    set((s) => ({
+      extensions: s.extensions.filter((e) => !gone.has(e.id)),
+      selectedIds: new Set(),
+      selectedId: null,
+    }));
+    await forgetEverywhere(deleted, get().extensions);
+    await get().rescanAndFetch();
+    return kept;
   },
 
   grouped() {

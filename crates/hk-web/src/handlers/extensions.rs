@@ -80,7 +80,17 @@ pub async fn delete_extension(
     State(state): State<WebState>,
     Json(params): Json<IdParams>,
 ) -> Result<()> {
-    blocking(move || service::delete_extension(&state.store, &state.adapters, &params.id)).await
+    blocking(move || {
+        hk_core::distributed::back_up_extension(
+            &state.home.join(".harnesskit"),
+            &state.store,
+            &state.adapters,
+            &params.id,
+        )
+        .map_err(|e| hk_core::HkError::Internal(format!("Could not back it up: {e:#}")))?;
+        service::delete_extension(&state.store, &state.adapters, &params.id)
+    })
+    .await
 }
 
 #[derive(Deserialize)]

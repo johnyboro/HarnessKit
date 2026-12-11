@@ -50,19 +50,24 @@ const TONE: Record<string, string> = {
 export function StatusChip({
   status,
   where,
+  on,
 }: {
   status: string;
   /** Set when the status speaks for several machines. */
   where?: Where;
+  /** The one machine the status is about, in a list that names them. */
+  on?: string;
 }) {
   const { t } = useTranslation("environments");
   const report = useSyncStore((s) => s.report);
   // "Here" means nothing while several machines are on screen, so name it.
-  const machine = where
-    ? where.all
-      ? t("share.allMachines")
-      : where.names.join(", ")
-    : (thisMachine(report) ?? t("share.thisComputer"));
+  const machine = on
+    ? on
+    : where
+      ? where.all
+        ? t("share.allMachines")
+        : where.names.join(", ")
+      : (thisMachine(report) ?? t("share.thisComputer"));
   let label: string =
     everywhere() && (status === "local" || status === "new")
       ? t("share.notShared")

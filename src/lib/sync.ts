@@ -65,6 +65,7 @@ export type Candidate = {
   agent: string;
   name: string;
   status: "new" | "deleted_elsewhere";
+  enabled?: boolean;
   builtin?: Builtin;
   error?: string;
 };
@@ -91,6 +92,18 @@ export type ProfileExtension = {
   builtin: boolean;
 };
 
+/** A skill kept from before it was removed or replaced. */
+export type Backup = {
+  id: string;
+  key: string;
+  agent: string;
+  name: string;
+  created: string;
+  /** With all environments selected, where the copy is. */
+  env?: string;
+  machine?: string;
+};
+
 export type SyncReport = {
   items: SyncItem[];
   untracked: Candidate[];
@@ -106,6 +119,7 @@ export type SyncReport = {
   agents: AgentRules[];
   builtin_plugins: string[];
   profile_extensions: ProfileExtension[];
+  backups?: Backup[];
   peers: { name: string; error?: string }[];
 };
 
