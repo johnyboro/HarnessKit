@@ -107,6 +107,20 @@ fn token() -> Option<String> {
 
 const API: &str = "https://api.github.com/";
 
+/// GitHub's API refused because too many anonymous requests were made.
+#[derive(Debug)]
+struct RateLimited;
+
+impl std::fmt::Display for RateLimited {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "GitHub's limit for anonymous requests is used up. Set GH_TOKEN, or try again later",
+        )
+    }
+}
+
+impl std::error::Error for RateLimited {}
+
 fn get(
     client: &reqwest::blocking::Client,
     url: &str,
@@ -129,7 +143,7 @@ fn get(
             .get("x-ratelimit-remaining")
             .is_some_and(|left| left == "0");
     if limited {
-        bail!("GitHub's limit for anonymous requests is used up. Set GH_TOKEN, or try again later");
+        return Err(RateLimited.into());
     }
     bail!(
         "{url} answered {status}{}",
@@ -175,9 +189,31 @@ pub struct Check {
     asset: Option<(String, String)>,
 }
 
-/// Look at the newest release of `repo`.
+/// Look at the newest release of `repo`. When GitHub's API turns an anonymous
+/// caller away, the release page and the checksum file published next to the
+/// program answer instead; neither is rate limited.
 pub fn check(repo: &str) -> Result<Check> {
     ensure!(valid_repo(repo), "Use the form owner/name, not {repo:?}");
+    match check_with_api(repo) {
+        Err(error) if error.is::<RateLimited>() => check_from_release_page(repo)
+            .with_context(|| format!("{error}; the release page did not help either")),
+        other => other,
+    }
+}
+
+fn describe(repo: &str, tag: String, notes: String, url: String, digest: String) -> Result<Check> {
+    let exe = running_exe()?.canonicalize()?;
+    let current = hex(&Sha256::digest(std::fs::read(&exe)?));
+    Ok(Check {
+        repo: repo.to_owned(),
+        tag,
+        notes,
+        available: digest != current,
+        asset: Some((url, digest)),
+    })
+}
+
+fn check_with_api(repo: &str) -> Result<Check> {
     let release: Release = get(
         &client()?,
         &format!("https://api.github.com/repos/{repo}/releases/latest"),
@@ -197,15 +233,45 @@ pub fn check(repo: &str) -> Result<Check> {
         .and_then(|d| d.strip_prefix("sha256:"))
         .map(str::to_owned)
         .with_context(|| format!("{} publishes no checksum for {wanted}", release.tag_name))?;
-    let exe = running_exe()?.canonicalize()?;
-    let current = hex(&Sha256::digest(std::fs::read(&exe)?));
-    Ok(Check {
-        repo: repo.to_owned(),
-        tag: release.tag_name,
-        notes: release.body.unwrap_or_default(),
-        available: digest != current,
-        asset: Some((asset.url.clone(), digest)),
-    })
+    describe(
+        repo,
+        release.tag_name,
+        release.body.unwrap_or_default(),
+        asset.url.clone(),
+        digest,
+    )
+}
+
+fn check_from_release_page(repo: &str) -> Result<Check> {
+    let client = client()?;
+    let page = get(
+        &client,
+        &format!("https://github.com/{repo}/releases/latest"),
+        "text/html",
+    )?;
+    let tag = page
+        .url()
+        .path()
+        .rsplit('/')
+        .next()
+        .filter(|tag| {
+            !tag.is_empty()
+                && tag
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        })
+        .context("Could not tell which release is the newest")?
+        .to_owned();
+    let wanted = asset_name()?;
+    let base = format!("https://github.com/{repo}/releases/download/{tag}/{wanted}");
+    let sums = get(&client, &format!("{base}.sha256"), "text/plain")?.text()?;
+    let digest = sums
+        .split_whitespace()
+        .next()
+        .filter(|hash| hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .with_context(|| format!("{tag} publishes no checksum for {wanted}"))?;
+    describe(repo, tag, String::new(), base, digest)
 }
 
 /// Only one update may write the program at a time.
@@ -287,6 +353,16 @@ fn swap(staged: &Path, exe: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Needs the network and a release that carries a `.sha256` file:
+    /// `cargo test -p hk-core -- --ignored release_page`.
+    #[test]
+    #[ignore]
+    fn release_page_names_the_newest_release_without_the_api() {
+        let found = check_from_release_page("johnyboro/HarnessKit").unwrap();
+        assert!(found.tag.starts_with("hk-"));
+        assert!(found.asset.is_some());
+    }
 
     #[test]
     fn repo_names() {

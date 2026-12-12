@@ -48,5 +48,7 @@ jobs:
           cp target/x86_64-unknown-linux-musl/release/hk hk-linux-x64
           gh release view "$TAG" >/dev/null 2>&1 \
             || gh release create "$TAG" --draft --title "$TAG" --generate-notes
-          gh release upload "$TAG" hk-linux-x64 --clobber
+          # `hk update` reads this when GitHub's API turns it away.
+          sha256sum hk-linux-x64 > hk-linux-x64.sha256
+          gh release upload "$TAG" hk-linux-x64 hk-linux-x64.sha256 --clobber
           gh release edit "$TAG" --draft=false
