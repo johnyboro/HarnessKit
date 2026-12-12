@@ -472,14 +472,68 @@ fn skill_dir(row: &Extension) -> Option<PathBuf> {
         .flatten()
 }
 
-/// Files that stay on the machine they are on.
+/// Files that stay on the machine they are on: credentials, keys, and caches
+/// or environments that can be rebuilt.
 fn excluded(name: &str) -> bool {
-    matches!(name, ".git" | "node_modules" | "__pycache__" | ".DS_Store")
-        || name.starts_with(".env")
-        || name.ends_with(".pem")
-        || name.ends_with(".key")
+    matches!(
+        name,
+        ".git"
+            | "node_modules"
+            | "__pycache__"
+            | ".DS_Store"
+            | ".venv"
+            | "venv"
+            | ".ruff_cache"
+            | ".pytest_cache"
+            | ".mypy_cache"
+            | ".npmrc"
+            | ".pypirc"
+            | ".netrc"
+            | "credentials.json"
+            | "secrets.json"
+            | "id_dsa"
+            | "id_ecdsa"
+    ) || name.starts_with(".env")
+        || [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
         || name.starts_with("id_rsa")
         || name.starts_with("id_ed25519")
+}
+
+#[cfg(test)]
+mod excluded_tests {
+    use super::excluded;
+
+    #[test]
+    fn secrets_and_rebuildable_folders_stay_local() {
+        for name in [
+            ".env",
+            ".env.local",
+            "server.pem",
+            "tls.key",
+            "cert.p12",
+            ".npmrc",
+            ".netrc",
+            "id_rsa",
+            "id_ed25519.pub",
+            "credentials.json",
+            ".venv",
+            ".ruff_cache",
+        ] {
+            assert!(excluded(name), "{name}");
+        }
+        for name in [
+            "SKILL.md",
+            "README.md",
+            "script.py",
+            "references",
+            "keys.md",
+            "env.md",
+        ] {
+            assert!(!excluded(name), "{name}");
+        }
+    }
 }
 
 struct SkillFile {
