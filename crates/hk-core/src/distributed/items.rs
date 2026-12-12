@@ -697,6 +697,12 @@ impl Cycle<'_> {
     }
 
     fn publish(&mut self, key: &str) -> Result<()> {
+        // Every agent reads that folder, so a skill in it is never copied to
+        // other machines: that would show it to agents nobody chose.
+        ensure!(
+            parse_key(key).is_ok_and(|(_, agent, _)| agent != SHARED),
+            "Skills in the shared skills folder stay on the machine they were installed on"
+        );
         let files = self.local_files(key)?;
         if !self.shared.items.contains_key(key) {
             let enabled = self.rows.get(key).is_none_or(|row| row.enabled);

@@ -124,6 +124,7 @@
       "plugin": "Plugin"
     },
     "sharedFolder": "Shared skills folder",
+    "sharedFolderLocal": "This skill is in the shared skills folder, which every agent reads. It stays on this machine and is not synced.",
     "waiting": "Needs your decision: {{count}}",
     "compare": "Compare versions",
     "hide": "Hide",

@@ -19,6 +19,15 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
   const [saving, track] = useSaving<string>();
   const send = useSyncStore((s) => s.send);
 
+  // Every agent reads the shared skills folder, so it is never synced.
+  if (item.agent === "shared" && !isTracked(item)) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        {t("share.sharedFolderLocal")}
+      </p>
+    );
+  }
+
   const action = (
     kind: "apply" | "publish" | "delete" | "untrack" | "track",
     label: string,
