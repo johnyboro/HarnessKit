@@ -1085,7 +1085,14 @@ impl Cycle<'_> {
             .cloned()
             .collect();
         let deleted = |cycle: &Cycle<'_>, key: &str| -> bool {
-            cycle.shared.deleted.get(key).is_some_and(|was| {
+            // Only a copy this machine already had in sync is one that was
+            // deleted elsewhere. One that was installed again since is new.
+            let had = cycle
+                .local
+                .items
+                .get(key)
+                .is_some_and(|item| item.base.is_some());
+            had && cycle.shared.deleted.get(key).is_some_and(|was| {
                 cycle
                     .local_files(key)
                     .ok()
