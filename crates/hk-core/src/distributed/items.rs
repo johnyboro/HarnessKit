@@ -1113,9 +1113,7 @@ impl Cycle<'_> {
             } else if act
                 && here
                 && mode == SyncPolicy::Automatic
-                // The shared skills folder has no setup of its own; it follows
-                // the default for new things.
-                && (agent == SHARED || self.shared.setups.contains_key(agent))
+                && self.shared.setups.contains_key(agent)
                 && !self.shared.excluded.contains_key(key)
                 && builtin != Some(builtin::UNCHANGED)
             {
