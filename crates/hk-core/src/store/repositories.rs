@@ -144,9 +144,18 @@ impl Store {
             .into_iter()
             .map(|repository| {
                 let key = repo_key(&repository.url);
-                let from_repo: Vec<&Extension> = skills
+                let direct: Vec<&Extension> = skills
                     .iter()
                     .filter(|ext| installed_from(ext, &key))
+                    .collect();
+                // A copy another machine's sync put in place records no
+                // source, but it is the skill installed from this repository.
+                let from_repo: Vec<&Extension> = skills
+                    .iter()
+                    .filter(|ext| {
+                        installed_from(ext, &key)
+                            || (!has_source(ext) && direct.iter().any(|d| d.name == ext.name))
+                    })
                     .collect();
                 let mut items = stmt
                     .query_map(params![repository.id], |row| {
@@ -218,6 +227,12 @@ fn row_to_repository(row: &rusqlite::Row) -> rusqlite::Result<Repository> {
         last_commit_message: row.get(5)?,
         last_sync_error: row.get(6)?,
     })
+}
+
+fn has_source(ext: &Extension) -> bool {
+    ext.install_meta
+        .as_ref()
+        .is_some_and(|meta| meta.url_resolved.is_some() || meta.url.is_some())
 }
 
 fn installed_from(ext: &Extension, key: &str) -> bool {
@@ -355,6 +370,42 @@ mod tests {
         assert_eq!(installed("seo"), std::slice::from_ref(&from_repo.id));
         assert_eq!(installed("geo-seo"), std::slice::from_ref(&renamed.id));
         assert_eq!(listed.extension_ids.len(), 2);
+    }
+
+    #[test]
+    fn a_copy_that_sync_put_in_place_counts_as_installed_from_the_repository() {
+        let (store, _dir) = test_store();
+        let repo = tracked(&store, "https://github.com/acme/skills");
+        store
+            .record_repository_sync(&repo.id, "c1", "first", &[skill("seo"), skill("pdf")])
+            .unwrap();
+        let direct = installed_skill("seo", "https://github.com/acme/skills", "seo");
+        // The same skill for another agent, with no recorded source.
+        let synced = Extension {
+            name: "seo".into(),
+            agents: vec!["opencode".into()],
+            install_meta: None,
+            ..sample_extension()
+        };
+        // A sourceless skill nothing was installed from the repository for.
+        let unrelated = Extension {
+            name: "pdf".into(),
+            install_meta: None,
+            ..sample_extension()
+        };
+        for ext in [&direct, &synced, &unrelated] {
+            store.insert_extension(ext).unwrap();
+        }
+        let listed = store.list_repositories_with_items().unwrap().remove(0);
+        let item = |id: &str| listed.items.iter().find(|i| i.item_id == id).unwrap();
+        let mut agents: Vec<_> = item("seo")
+            .installed
+            .iter()
+            .map(|c| c.agent.clone())
+            .collect();
+        agents.sort();
+        assert_eq!(agents, ["claude", "opencode"]);
+        assert!(item("pdf").installed.is_empty());
     }
 
     #[test]
