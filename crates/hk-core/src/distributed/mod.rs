@@ -13,6 +13,7 @@ mod hermes_mcp;
 mod hermes_yaml;
 mod inventory;
 mod items;
+mod json_mcp;
 mod library;
 mod merge;
 mod native_file;

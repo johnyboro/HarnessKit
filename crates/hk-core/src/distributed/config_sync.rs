@@ -100,6 +100,21 @@ const SECRET_TOKENS: &[&str] = &[
     "environment",
     "oauth",
     "apikey",
+    "webhook",
+    "webhooks",
+    "dsn",
+    "passphrase",
+    "jwt",
+    "session",
+    "sessions",
+    "sid",
+    "signature",
+    "signatures",
+    "certificate",
+    "certificates",
+    "cert",
+    "certs",
+    "pem",
 ];
 
 /// Settings that change which code runs, what is permitted, or where traffic
@@ -842,6 +857,38 @@ mod tests {
                 && text.contains("ANTHROPIC_AUTH_TOKEN")
                 && text.contains("~/bin/key.sh")
         );
+    }
+
+    #[test]
+    fn more_secret_keys_stay_local_and_ordinary_settings_stay_shared() {
+        for key in [
+            "webhookUrl",
+            "sentry_dsn",
+            "ssh_passphrase",
+            "jwtSecret",
+            "sessionCookie",
+            "session_id",
+            "sid",
+            "requestSignature",
+            "tls_certificate",
+            "clientCert",
+            "client_pem",
+        ] {
+            assert!(key_matches(key, SECRET_TOKENS), "{key}");
+        }
+        for key in [
+            "model",
+            "theme",
+            "permissions",
+            "hooks",
+            "includeCoAuthoredBy",
+            "cleanupPeriodDays",
+            "approval_policy",
+            "sandbox_mode",
+            "model_reasoning_effort",
+        ] {
+            assert!(!key_matches(key, SECRET_TOKENS), "{key}");
+        }
     }
 
     #[test]

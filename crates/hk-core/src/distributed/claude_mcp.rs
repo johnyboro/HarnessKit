@@ -4,14 +4,15 @@
 //! written, and a deployment edits just that entry in place, so every other
 //! byte of the file survives.
 
-use super::native_file::{read_regular, replace};
-use anyhow::{Context, Result, ensure};
-use jsonc_parser::cst::{CstObject, CstRootNode};
+use super::json_mcp::{self, NativeFile, Remote};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use serde_json::Value;
+use std::path::PathBuf;
 
-const SERVERS: &str = "mcpServers";
+/// Claude Code keeps per-project history here, so it grows far beyond the
+/// usual limit; only this file is allowed to be this large.
+const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -28,7 +29,10 @@ enum Transport {
     Sse,
 }
 
-impl RemoteServer {
+impl Remote for RemoteServer {
+    const CONFIG: &'static str = "Claude Code";
+    const KEYS: &'static [&'static str] = &["type", "url"];
+
     fn read(value: Value) -> Result<Self> {
         let server: Self = serde_json::from_value(value).map_err(|_| {
             anyhow::anyhow!("Only credential-free remote MCP entries (type and url) are supported")
@@ -36,154 +40,30 @@ impl RemoteServer {
         super::remote_mcp::validate_url(&server.url)?;
         Ok(server)
     }
-
-    fn fragment(&self, name: &str) -> Result<String> {
-        Ok(format!(
-            "{}\n",
-            serde_json::to_string_pretty(&json!({SERVERS: {(name): self}}))?
-        ))
-    }
-}
-
-fn unique(object: &CstObject, name: &str) -> Result<()> {
-    ensure!(
-        object
-            .properties()
-            .iter()
-            .filter(|property| {
-                property
-                    .name()
-                    .and_then(|name| name.decoded_value().ok())
-                    .as_deref()
-                    == Some(name)
-            })
-            .count()
-            <= 1,
-        "Duplicate MCP configuration key"
-    );
-    Ok(())
-}
-
-fn tree(text: &str) -> Result<Value> {
-    jsonc_parser::parse_to_serde_value::<Value>(text, &Default::default())
-        .map_err(|_| anyhow::anyhow!("Invalid Claude Code JSON configuration"))
-}
-
-fn parse(text: &str, name: &str) -> Result<(CstRootNode, Option<Value>)> {
-    let cst = CstRootNode::parse(text, &Default::default())
-        .map_err(|_| anyhow::anyhow!("Invalid Claude Code JSON configuration"))?;
-    let root = cst
-        .object_value()
-        .context("Claude Code configuration must be an object")?;
-    unique(&root, SERVERS)?;
-    if let Some(property) = root.get(SERVERS) {
-        let object = property
-            .object_value()
-            .context("Claude Code mcpServers must be an object")?;
-        unique(&object, name)?;
-        if let Some(property) = object.get(name) {
-            let entry = property
-                .object_value()
-                .context("MCP entry must be an object")?;
-            for key in ["type", "url"] {
-                unique(&entry, key)?;
-            }
-        }
-    }
-    let mut value = tree(text)?;
-    let entry = value
-        .get_mut(SERVERS)
-        .and_then(Value::as_object_mut)
-        .and_then(|servers| servers.remove(name));
-    Ok((cst, entry))
-}
-
-fn decode_fragment(text: &str, name: &str) -> Result<RemoteServer> {
-    let (cst, entry) = parse(text, name)?;
-    let root = cst.object_value().context("Expected an object")?;
-    ensure!(
-        root.properties().len() == 1
-            && root
-                .object_value(SERVERS)
-                .is_some_and(|servers| servers.properties().len() == 1),
-        "MCP fragment must contain only the selected entry"
-    );
-    RemoteServer::read(entry.context("MCP fragment is missing the selected entry")?)
 }
 
 pub(super) fn normalize(text: &str, name: &str) -> Result<String> {
-    decode_fragment(text, name)?.fragment(name)
-}
-
-/// Claude Code keeps this file beside the default `~/.claude` folder, and
-/// inside a folder chosen with `CLAUDE_CONFIG_DIR`.
-fn native_path(root: &Path) -> PathBuf {
-    let inside = root.join(".claude.json");
-    match root.parent() {
-        Some(home) if root.file_name().is_some_and(|name| name == ".claude") => {
-            if inside.exists() {
-                inside
-            } else {
-                home.join(".claude.json")
-            }
-        }
-        _ => inside,
-    }
-}
-
-/// The file without the selected entry, for proving that nothing else changed.
-fn without_entry(text: &str, name: &str) -> Result<Value> {
-    let mut value = tree(text)?;
-    if let Some(servers) = value.get_mut(SERVERS).and_then(Value::as_object_mut) {
-        servers.remove(name);
-        if servers.is_empty() {
-            value.as_object_mut().map(|root| root.remove(SERVERS));
-        }
-    }
-    Ok(value)
+    json_mcp::normalize::<RemoteServer>(text, name)
 }
 
 pub(super) struct NativeMcp {
-    path: PathBuf,
-    original: Option<String>,
+    file: NativeFile<RemoteServer>,
     pub(super) content: Option<String>,
 }
 
 impl NativeMcp {
-    pub(super) fn read(root: &Path, name: &str) -> Result<Self> {
-        let path = native_path(root);
-        let original = read_regular(&path)?;
-        let (_, entry) = parse(original.as_deref().unwrap_or("{}"), name)?;
-        let content = entry
-            .map(|value| RemoteServer::read(value)?.fragment(name))
-            .transpose()?;
+    /// `path` is the `.claude.json` that belongs to the selected root, and
+    /// `backups` is HarnessKit's private folder for a one-time copy of it.
+    pub(super) fn read(path: PathBuf, name: &str, backups: PathBuf) -> Result<Self> {
+        let file = NativeFile::read(path, name, MAX_BYTES, Some(backups))?;
         Ok(Self {
-            path,
-            original,
-            content,
+            content: file.content.clone(),
+            file,
         })
     }
 
     pub(super) fn deploy(self, name: &str, text: &str) -> Result<()> {
-        let server = decode_fragment(text, name)?;
-        let original = self.original.as_deref().unwrap_or("{}");
-        let (cst, _) = parse(original, name)?;
-        let root = cst.object_value().context("Expected an object")?;
-        let servers = root.object_value_or_set(SERVERS);
-        let value = crate::deployer::to_cst_input(&serde_json::to_value(server)?);
-        if let Some(property) = servers.get(name) {
-            property.set_value(value);
-        } else {
-            servers.append(name, value);
-        }
-        let rendered = cst.to_string();
-        let (_, entry) = parse(&rendered, name)?;
-        ensure!(entry.is_some(), "MCP entry was not written");
-        ensure!(
-            without_entry(original, name)? == without_entry(&rendered, name)?,
-            "Applying this change would alter other Claude Code settings"
-        );
-        replace(&self.path, self.original.as_deref(), &rendered)
+        self.file.deploy(name, text)
     }
 }
 
@@ -212,11 +92,13 @@ mod tests {
         }
     }
 
+    fn read(file: &std::path::Path, home: &std::path::Path, name: &str) -> Result<NativeMcp> {
+        NativeMcp::read(file.to_owned(), name, home.join("backups"))
+    }
+
     #[test]
     fn deployment_changes_only_the_selected_entry_in_place() {
         let home = tempfile::tempdir().unwrap();
-        let root = home.path().join(".claude");
-        std::fs::create_dir(&root).unwrap();
         let native = home.path().join(".claude.json");
         let kept = [
             "\"userID\": \"abc\", // keep",
@@ -229,7 +111,7 @@ mod tests {
             kept[0], kept[1], kept[2], kept[3]
         );
         std::fs::write(&native, &original).unwrap();
-        let config = NativeMcp::read(&root, "research").unwrap();
+        let config = read(&native, home.path(), "research").unwrap();
         assert!(config.content.is_none());
         let fragment = normalize(&fragment(SERVER), "research").unwrap();
         config.deploy("research", &fragment).unwrap();
@@ -237,40 +119,122 @@ mod tests {
         for part in kept {
             assert!(text.contains(part), "{part}");
         }
-        let read = NativeMcp::read(&root, "research").unwrap();
+        let read = read(&native, home.path(), "research").unwrap();
         assert_eq!(read.content.as_deref(), Some(fragment.as_str()));
         // A local server with a command or environment is never projected.
-        assert!(NativeMcp::read(&root, "local").is_err());
+        assert!(super::NativeMcp::read(native, "local", home.path().join("b")).is_err());
     }
 
     #[test]
     fn a_new_file_gets_only_the_entry() {
         let home = tempfile::tempdir().unwrap();
-        let root = home.path().join("work");
-        std::fs::create_dir(&root).unwrap();
+        let file = home.path().join("work/.claude.json");
+        std::fs::create_dir(home.path().join("work")).unwrap();
         let fragment = normalize(&fragment(SERVER), "research").unwrap();
-        NativeMcp::read(&root, "research")
+        read(&file, home.path(), "research")
             .unwrap()
             .deploy("research", &fragment)
             .unwrap();
-        let created = std::fs::read_to_string(root.join(".claude.json")).unwrap();
+        let created = std::fs::read_to_string(&file).unwrap();
         assert_eq!(
-            tree(&created).unwrap(),
-            tree(&fragment).unwrap(),
+            json_mcp_tree(&created),
+            json_mcp_tree(&fragment),
             "{created}"
+        );
+        // No backup of a file that did not exist, and no temporary leftovers.
+        assert!(!home.path().join("backups").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert_eq!(
+            std::fs::read_dir(home.path().join("work")).unwrap().count(),
+            1
         );
     }
 
+    fn json_mcp_tree(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
     #[test]
-    fn the_native_file_is_beside_the_default_folder_and_inside_a_custom_one() {
+    fn the_first_edit_keeps_one_private_copy_and_other_text_survives_a_race() {
         let home = tempfile::tempdir().unwrap();
+        let native = home.path().join(".claude.json");
+        std::fs::write(&native, r#"{"userID": "abc"}"#).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&native, std::fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        let fragment = normalize(&fragment(SERVER), "research").unwrap();
+        let config = read(&native, home.path(), "research").unwrap();
+        // Claude Code rewrites the file after HarnessKit read it.
+        std::fs::write(&native, r#"{"userID": "abc", "numStartups": 7}"#).unwrap();
+        config.deploy("research", &fragment).unwrap();
+        let text = std::fs::read_to_string(&native).unwrap();
+        assert!(text.contains("\"numStartups\": 7") && text.contains("research"));
+
+        let backups: Vec<_> = std::fs::read_dir(home.path().join("backups"))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(backups.len(), 1);
         assert_eq!(
-            native_path(&home.path().join(".claude")),
-            home.path().join(".claude.json")
+            std::fs::read_to_string(backups[0].path()).unwrap(),
+            r#"{"userID": "abc"}"#
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode();
+            assert_eq!(mode(&backups[0].path()) & 0o777, 0o600);
+            assert_eq!(mode(&native) & 0o777, 0o640, "the file's own mode is kept");
+        }
+        // The second edit in this process does not add another copy.
+        read(&native, home.path(), "research")
+            .unwrap()
+            .deploy("research", &fragment)
+            .unwrap();
         assert_eq!(
-            native_path(&home.path().join("work")),
-            home.path().join("work/.claude.json")
+            std::fs::read_dir(home.path().join("backups"))
+                .unwrap()
+                .count(),
+            1
         );
+        // Nothing was left beside the file.
+        assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn the_native_file_follows_the_root_selector_not_the_folder_name() {
+        // `documents.rs` passes a path chosen from the selector; a root that is
+        // itself named `.claude` keeps its own file inside it.
+        let home = tempfile::tempdir().unwrap();
+        let project = home.path().join("proj/.claude");
+        std::fs::create_dir_all(&project).unwrap();
+        let fragment = normalize(&fragment(SERVER), "research").unwrap();
+        read(&project.join(".claude.json"), home.path(), "research")
+            .unwrap()
+            .deploy("research", &fragment)
+            .unwrap();
+        assert!(project.join(".claude.json").is_file());
+        assert!(!home.path().join("proj/.claude.json").exists());
+    }
+
+    #[test]
+    fn a_file_larger_than_the_usual_limit_is_still_edited() {
+        let home = tempfile::tempdir().unwrap();
+        let native = home.path().join(".claude.json");
+        let history = "x".repeat(2 * 1024 * 1024);
+        std::fs::write(&native, format!(r#"{{"history": "{history}"}}"#)).unwrap();
+        let fragment = normalize(&fragment(SERVER), "research").unwrap();
+        read(&native, home.path(), "research")
+            .unwrap()
+            .deploy("research", &fragment)
+            .unwrap();
+        assert!(std::fs::read_to_string(&native).unwrap().contains(&history));
     }
 }

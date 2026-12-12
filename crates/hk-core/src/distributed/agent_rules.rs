@@ -156,7 +156,8 @@ fn tool_list(value: Option<&Value>) -> Vec<String> {
 fn blocked_server(tool: &str) -> Option<&str> {
     let server = tool.strip_prefix("mcp__")?;
     let server = server.strip_suffix("__*").unwrap_or(server);
-    (!server.is_empty() && server != "*").then_some(server)
+    // `mcp__srv__tool` withholds one tool, not the server.
+    (!server.is_empty() && server != "*" && !server.contains("__")).then_some(server)
 }
 
 fn read_claude(text: &str, rules: &mut AgentRules) -> Result<()> {
@@ -333,7 +334,7 @@ fn write_claude(text: &str, name: &str, access: Option<Access>) -> Result<String
         !name.is_empty()
             && name
                 .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')),
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')),
         "Invalid MCP server name"
     );
     let (front, rest) = front_matter(text).context("This agent file has no front matter")?;
@@ -511,6 +512,21 @@ mod tests {
             text
         );
         assert!(write_claude(text, "search", Some(Access::Ask)).is_err());
+    }
+
+    #[test]
+    fn tool_level_rules_do_not_block_the_server() {
+        let text =
+            "---\ndescription: d\ndisallowedTools: mcp__docs__fetch, mcp__web__*, mcp__srv\n---\n";
+        let mut rules = AgentRules::default();
+        read_claude(text, &mut rules).unwrap();
+        assert!(!rules.mcp.contains_key("docs"));
+        assert_eq!(rules.mcp["web"], Access::Deny);
+        assert_eq!(rules.mcp["srv"], Access::Deny);
+        // Clearing a server keeps the unrelated tool rule.
+        let cleared = write_claude(text, "docs", None).unwrap();
+        assert!(cleared.contains("mcp__docs__fetch"));
+        assert!(write_claude(text, "d\u{e9}j\u{e0}", Some(Access::Deny)).is_err());
     }
 
     #[test]

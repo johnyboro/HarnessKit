@@ -251,6 +251,17 @@ fn discover_assets(harness: Harness, root: &Path) -> Result<Vec<DiscoveredAsset>
         }
     }
     assets.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    // Names differing only by letter case would overwrite each other on a
+    // case-insensitive filesystem, so none of them is offered for sync.
+    let lowered: Vec<_> = assets
+        .iter()
+        .map(|asset| asset.relative_path.to_string_lossy().to_ascii_lowercase())
+        .collect();
+    for (asset, name) in assets.iter_mut().zip(&lowered) {
+        if lowered.iter().filter(|other| *other == name).count() > 1 {
+            asset.trackable_document = false;
+        }
+    }
     Ok(assets)
 }
 
@@ -262,6 +273,26 @@ mod tests {
         let path = home.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "").unwrap();
+    }
+
+    #[test]
+    fn names_differing_only_by_case_are_not_trackable() {
+        let temp = tempfile::tempdir().unwrap();
+        for path in [
+            "commands/Review.md",
+            "commands/review.md",
+            "commands/ship.md",
+        ] {
+            touch(temp.path(), path);
+        }
+        let assets = discover_assets(Harness::Claude, temp.path()).unwrap();
+        let trackable: Vec<_> = assets
+            .iter()
+            .filter(|asset| asset.trackable_document)
+            .map(|asset| asset.relative_path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(trackable, ["commands/ship.md"]);
+        assert_eq!(assets.len(), 3);
     }
 
     #[test]
