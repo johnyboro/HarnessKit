@@ -982,7 +982,15 @@ pub trait AgentAdapter: Send + Sync {
     ///   the adapter has no project-level skill support.
     fn skill_dir_for(&self, scope: &ConfigScope) -> Option<std::path::PathBuf> {
         match scope {
-            ConfigScope::Global => self.skill_dirs().into_iter().next(),
+            // `~/.agents/skills` is read by many agents, so a skill installed
+            // for one agent must not go there: use the agent's own folder.
+            ConfigScope::Global => {
+                let dirs = self.skill_dirs();
+                dirs.iter()
+                    .find(|dir| !dir.ends_with(std::path::Path::new(".agents").join("skills")))
+                    .or(dirs.first())
+                    .cloned()
+            }
             ConfigScope::Project { path, .. } => self
                 .project_skill_dirs()
                 .into_iter()
@@ -1365,11 +1373,17 @@ mod tests {
         for a in &adapters {
             let global = ConfigScope::Global;
             let computed = a.skill_dir_for(&global);
-            let expected = a.skill_dirs().into_iter().next();
+            let dirs = a.skill_dirs();
+            // The shared `~/.agents/skills` is only used when nothing else is.
+            let expected = dirs
+                .iter()
+                .find(|dir| !dir.ends_with(std::path::Path::new(".agents").join("skills")))
+                .or(dirs.first())
+                .cloned();
             assert_eq!(
                 computed,
                 expected,
-                "{} skill_dir_for(Global) should match skill_dirs()[0]",
+                "{} skill_dir_for(Global) should be the first folder that is not the shared one",
                 a.name()
             );
         }

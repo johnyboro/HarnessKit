@@ -2292,11 +2292,10 @@ mod tests {
         )
         .unwrap();
 
-        // File deployed to codex's canonical skill dir (~/.agents/skills),
-        // which is now first in skill_dirs() per Codex's current docs;
-        // ~/.codex/skills is kept as a deprecated fallback.
+        // File deployed to codex's own skill dir, not ~/.agents/skills,
+        // which every other agent reads too.
         let target_skill_md = home
-            .join(".agents")
+            .join(".codex")
             .join("skills")
             .join("foo")
             .join("SKILL.md");
@@ -2398,9 +2397,9 @@ mod tests {
 
         // No install_meta to propagate — target row may not even exist in
         // the DB yet (we only sync target when there's meta to write). The
-        // file is on disk in codex's canonical skill dir; that's enough.
+        // file is on disk in codex's own skill dir; that's enough.
         let target_skill_md = home
-            .join(".agents")
+            .join(".codex")
             .join("skills")
             .join("bar")
             .join("SKILL.md");
@@ -2424,7 +2423,7 @@ mod tests {
     /// this, the Marketplace's URL-based "installed?" check matches only
     /// the explicit target and falsely shows the siblings as not installed.
     #[test]
-    fn test_install_to_agent_propagates_install_meta_to_cross_vendor_siblings() {
+    fn test_install_to_agent_does_not_show_the_skill_to_other_agents() {
         use crate::adapter;
 
         let dir = TempDir::new().unwrap();
@@ -2524,17 +2523,13 @@ mod tests {
         let sibling_id = scanner::stable_id_for("baz", "skill", "gemini");
 
         let codex_row = store.lock().get_extension(&target_id).unwrap().unwrap();
-        let gemini_row = store.lock().get_extension(&sibling_id).unwrap().unwrap();
-
         let codex_meta = codex_row
             .install_meta
             .expect("codex row should carry install_meta");
-        let gemini_meta = gemini_row
-            .install_meta
-            .expect("gemini sibling must also carry propagated install_meta");
         assert_eq!(codex_meta.url, install_meta.url);
-        assert_eq!(gemini_meta.url, install_meta.url);
-        assert_eq!(gemini_meta.revision, install_meta.revision);
+        // Codex's own folder is not one Gemini reads, so Gemini gets nothing:
+        // an install for one agent never shows the skill to another.
+        assert!(store.lock().get_extension(&sibling_id).unwrap().is_none());
     }
 
     /// Same propagation guarantee, but exercised through `post_install_sync`
@@ -2543,7 +2538,7 @@ mod tests {
     /// this one covers the marketplace install flow that drove the bug
     /// the user reported during manual testing.
     #[test]
-    fn test_post_install_sync_propagates_install_meta_to_cross_vendor_siblings() {
+    fn test_post_install_sync_keeps_a_skill_to_the_agents_it_was_installed_for() {
         use crate::adapter;
 
         let dir = TempDir::new().unwrap();
@@ -2552,11 +2547,11 @@ mod tests {
         let store = Mutex::new(store_raw);
 
         // Marketplace flow already wrote the file; we just simulate the
-        // post-deploy bookkeeping. Drop a SKILL.md into the shared
-        // ~/.agents/skills/qux/ where Codex and Gemini will both find it.
-        std::fs::create_dir_all(home.join(".agents").join("skills").join("qux")).unwrap();
+        // post-deploy bookkeeping. Drop a SKILL.md into Codex's own
+        // ~/.codex/skills/qux/, which Gemini does not read.
+        std::fs::create_dir_all(home.join(".codex").join("skills").join("qux")).unwrap();
         std::fs::write(
-            home.join(".agents")
+            home.join(".codex")
                 .join("skills")
                 .join("qux")
                 .join("SKILL.md"),
@@ -2616,16 +2611,8 @@ mod tests {
             .unwrap()
             .install_meta
             .expect("codex row should carry install_meta from explicit target");
-        let gemini_meta = store
-            .lock()
-            .get_extension(&gemini_id)
-            .unwrap()
-            .unwrap()
-            .install_meta
-            .expect("gemini sibling row must carry propagated install_meta");
         assert_eq!(codex_meta.url, install_meta.url);
-        assert_eq!(gemini_meta.url, install_meta.url);
-        assert_eq!(gemini_meta.revision, install_meta.revision);
+        assert!(store.lock().get_extension(&gemini_id).unwrap().is_none());
     }
 
     // --- bind_pack / migrate_pack_to_manual_meta ----------------------------
