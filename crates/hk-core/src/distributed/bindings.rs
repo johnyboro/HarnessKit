@@ -323,6 +323,7 @@ impl Library {
                                 | "config.yaml"
                                 | "opencode.json"
                                 | "opencode.jsonc"
+                                | "settings.json"
                                 | "hooks.json"
                                 | "bindings.json"
                                 | "native-roots.json"

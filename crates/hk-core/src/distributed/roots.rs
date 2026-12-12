@@ -28,6 +28,7 @@ pub(super) fn builtin_root(harness: Harness, selector: &str) -> bool {
     selector == "default"
         || selector
             == match harness {
+                Harness::Claude => "claude_config_dir",
                 Harness::Codex => "codex_home",
                 Harness::Opencode => "opencode_config_dir",
                 Harness::Hermes => "hermes_home",
@@ -41,6 +42,7 @@ impl Library {
         ensure!(
             ![
                 "default",
+                "claude_config_dir",
                 "codex_home",
                 "opencode_config_dir",
                 "hermes_home"
@@ -59,6 +61,7 @@ impl Library {
         );
         root.path = dunce::canonicalize(&root.path)?;
         let markers: &[&str] = match root.harness {
+            Harness::Claude => &["settings.json", "CLAUDE.md"],
             Harness::Codex => &["config.toml"],
             Harness::Opencode => &["opencode.json", "opencode.jsonc"],
             Harness::Hermes => &["config.yaml", "SOUL.md"],

@@ -23,6 +23,7 @@ fn hk(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hk"));
     command
         .env("HARNESSKIT_HOME", home)
+        .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("OPENCODE_CONFIG_DIR")

@@ -18,10 +18,23 @@ use uuid::Uuid;
 pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
     match (harness, path) {
         (harness, path) if config_sync::is_config_path(harness, path) => Ok(AssetKind::Config),
-        (Harness::Codex, "AGENTS.md" | "AGENTS.override.md")
+        (Harness::Claude, "CLAUDE.md")
+        | (Harness::Codex, "AGENTS.md" | "AGENTS.override.md")
         | (Harness::Opencode, "AGENTS.md")
         | (Harness::Hermes, "SOUL.md") => Ok(AssetKind::Instructions),
         (Harness::Codex, "hooks.json") => Ok(AssetKind::Hook),
+        (Harness::Claude, path) if path.starts_with("mcp/") => {
+            validate_document_path(path, &["mcp/"], ".json")?;
+            Ok(AssetKind::Mcp)
+        }
+        (Harness::Claude, path) if path.starts_with("commands/") => {
+            validate_document_path(path, &["commands/"], ".md")?;
+            Ok(AssetKind::Command)
+        }
+        (Harness::Claude, path) => {
+            validate_document_path(path, &["agents/"], ".md")?;
+            Ok(AssetKind::CustomAgent)
+        }
         (Harness::Hermes, "settings/max-turns.yaml") => Ok(AssetKind::Settings),
         (Harness::Codex, path) if path.starts_with("plugins/") => {
             let (plugin, marketplace) = plugin_name(path)?
@@ -153,6 +166,28 @@ fn changes_agent_privileges(harness: Harness, before: Option<&str>, after: &str)
                 "approval_policy",
                 "mcp_servers",
                 "permissions",
+            ]
+            .iter()
+            .any(|key| before.get(*key) != after.get(*key)))
+        }
+        Harness::Claude => {
+            // A command may have no front matter at all.
+            let parse = |text: &str| {
+                if text.lines().next() == Some("---") {
+                    parse_front_matter(text)
+                } else {
+                    Ok(Default::default())
+                }
+            };
+            let before = before.map(parse).transpose()?.unwrap_or_default();
+            let after = parse(after)?;
+            Ok([
+                "tools",
+                "disallowedTools",
+                "allowed-tools",
+                "permissionMode",
+                "mcpServers",
+                "hooks",
             ]
             .iter()
             .any(|key| before.get(*key) != after.get(*key)))
@@ -740,7 +775,10 @@ impl Library {
                 && report.status == DocumentStatus::LocalChange
                 && local.is_some()
                 && policy.publishes_automatically();
-            if kind == AssetKind::CustomAgent && !hands_off {
+            if (kind == AssetKind::CustomAgent
+                || (kind == AssetKind::Command && definition.harness == Harness::Claude))
+                && !hands_off
+            {
                 let change = match report.status {
                     DocumentStatus::ReadyToApply => {
                         incoming.as_deref().map(|text| (local.as_deref(), text))
@@ -897,6 +935,35 @@ mod tests {
     #[test]
     fn document_paths_are_harness_specific_and_portable() {
         assert!(document_kind(Harness::Hermes, "SOUL.md").is_ok());
+        assert_eq!(
+            document_kind(Harness::Claude, "CLAUDE.md").unwrap(),
+            AssetKind::Instructions
+        );
+        assert_eq!(
+            document_kind(Harness::Claude, "agents/research.md").unwrap(),
+            AssetKind::CustomAgent
+        );
+        assert_eq!(
+            document_kind(Harness::Claude, "commands/review.md").unwrap(),
+            AssetKind::Command
+        );
+        assert_eq!(
+            document_kind(Harness::Claude, "mcp/search.json").unwrap(),
+            AssetKind::Mcp
+        );
+        for path in [
+            "settings.local.json",
+            ".credentials.json",
+            "history.jsonl",
+            "projects/a.md",
+            "todos/a.md",
+            "agents/../CLAUDE.md",
+            "agents/a:b.md",
+            "command/review.md",
+            "AGENTS.md",
+        ] {
+            assert!(document_kind(Harness::Claude, path).is_err(), "{path}");
+        }
         assert!(document_kind(Harness::Opencode, "agents/research.md").is_ok());
         assert_eq!(
             document_kind(Harness::Codex, "agents/research.toml").unwrap(),
@@ -1013,6 +1080,44 @@ mod tests {
                 Harness::Codex,
                 Some(codex),
                 &format!("{codex}description = 'Updated'\n")
+            )
+            .unwrap()
+        );
+        let claude = "---\nname: helper\ndescription: Help\ntools: Read, Grep\n---\nBody";
+        assert!(
+            changes_agent_privileges(
+                Harness::Claude,
+                Some(claude),
+                &claude.replace("Grep", "Bash")
+            )
+            .unwrap()
+        );
+        assert!(
+            changes_agent_privileges(
+                Harness::Claude,
+                Some(claude),
+                &claude.replace("tools:", "permissionMode: bypassPermissions\ntools:")
+            )
+            .unwrap()
+        );
+        assert!(
+            changes_agent_privileges(Harness::Claude, None, "---\nhooks:\n  Stop: []\n---\n")
+                .unwrap()
+        );
+        assert!(
+            !changes_agent_privileges(
+                Harness::Claude,
+                Some(claude),
+                &claude.replace("Body", "New instructions")
+            )
+            .unwrap()
+        );
+        assert!(!changes_agent_privileges(Harness::Claude, Some("Review"), "Review it").unwrap());
+        assert!(
+            changes_agent_privileges(
+                Harness::Claude,
+                Some("Review"),
+                "---\nallowed-tools: Bash(git push:*)\n---\nReview"
             )
             .unwrap()
         );

@@ -4,6 +4,7 @@ mod agent_rules;
 mod backups;
 mod bindings;
 mod builtin;
+mod claude_mcp;
 mod codex_mcp;
 mod config_sync;
 mod documents;
@@ -53,6 +54,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Harness {
+    Claude,
     Codex,
     Opencode,
     Hermes,
@@ -63,10 +65,11 @@ impl std::str::FromStr for Harness {
 
     fn from_str(name: &str) -> Result<Self> {
         match name.to_ascii_lowercase().as_str() {
+            "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
             "opencode" => Ok(Self::Opencode),
             "hermes" => Ok(Self::Hermes),
-            _ => anyhow::bail!("Expected codex, opencode, or hermes"),
+            _ => anyhow::bail!("Expected claude, codex, opencode, or hermes"),
         }
     }
 }

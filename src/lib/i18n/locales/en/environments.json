@@ -146,7 +146,8 @@
       "allow": "Allow",
       "ask": "Ask",
       "deny": "Block",
-      "inherited": "Codex agents always use Codex's own MCP servers."
+      "inherited": "Codex agents always use Codex's own MCP servers.",
+      "noSkillRules": "Claude Code agents have no per-skill rules."
     },
     "showBuiltin": "Show built-in",
     "sync": "Sync",

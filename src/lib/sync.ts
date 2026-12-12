@@ -165,8 +165,12 @@ export const isAgentFile = (path: string) =>
 export function setupName(id: string): string {
   const [harness, profile] = id.split("@");
   const base =
-    { codex: "Codex", opencode: "OpenCode", hermes: "Hermes" }[harness] ??
-    harness;
+    {
+      claude: "Claude Code",
+      codex: "Codex",
+      opencode: "OpenCode",
+      hermes: "Hermes",
+    }[harness] ?? harness;
   return profile ? `${base} · ${profile}` : base;
 }
 

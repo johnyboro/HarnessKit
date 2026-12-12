@@ -255,6 +255,7 @@ fn target(
         return Ok(None);
     };
     let (root, folders, shared): (PathBuf, &[&str], bool) = match harness {
+        Harness::Claude => (root.path, &["skills"], false),
         Harness::Codex => (crate::home_dir(), &[".agents", "skills"], true),
         Harness::Opencode => (root.path, &["skills"], false),
         Harness::Hermes => (root.path, &["skills", "local"], false),

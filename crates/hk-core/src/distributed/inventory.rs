@@ -35,6 +35,7 @@ pub(super) fn discover_at(home: &Path) -> Result<Vec<DiscoveredRoot>> {
     let mut roots = discover_roots(
         home,
         absolute_override("CODEX_HOME"),
+        absolute_override("CLAUDE_CONFIG_DIR"),
         absolute_override("XDG_CONFIG_HOME"),
         absolute_override("OPENCODE_CONFIG_DIR"),
         absolute_override("HERMES_HOME"),
@@ -52,6 +53,7 @@ pub(super) fn discover_at(home: &Path) -> Result<Vec<DiscoveredRoot>> {
 fn discover_roots(
     home: &Path,
     codex_home: Option<PathBuf>,
+    claude_config_dir: Option<PathBuf>,
     xdg_config_home: Option<PathBuf>,
     opencode_dir: Option<PathBuf>,
     hermes_home: Option<PathBuf>,
@@ -61,6 +63,16 @@ fn discover_roots(
     let opencode = xdg_config_home
         .unwrap_or_else(|| home.join(".config"))
         .join("opencode");
+    add_root(
+        &mut roots,
+        Harness::Claude,
+        "default",
+        None,
+        home.join(".claude"),
+    )?;
+    if let Some(path) = claude_config_dir {
+        add_root(&mut roots, Harness::Claude, "claude_config_dir", None, path)?;
+    }
     add_root(&mut roots, Harness::Codex, "default", None, codex)?;
     if let Some(path) = codex_home {
         add_root(&mut roots, Harness::Codex, "codex_home", None, path)?;
@@ -158,6 +170,10 @@ fn discover_assets(harness: Harness, root: &Path) -> Result<Vec<DiscoveredAsset>
     use AssetKind::{Command, Config, CustomAgent, Instructions};
 
     let (files, directories): (&[(&str, AssetKind)], &[(&str, &str, AssetKind)]) = match harness {
+        Harness::Claude => (
+            &[("settings.json", Config), ("CLAUDE.md", Instructions)],
+            &[("agents", "md", CustomAgent), ("commands", "md", Command)],
+        ),
         Harness::Codex => (
             &[
                 ("config.toml", Config),
@@ -259,6 +275,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Some(home.join(".hermes/profiles/work")),
         )
         .unwrap();
@@ -299,6 +316,7 @@ mod tests {
         let roots = discover_roots(
             home,
             Some(home.join("codex-work")),
+            None,
             Some(home.join("xdg")),
             Some(home.join("extra")),
             None,
@@ -321,6 +339,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn claude_roots_expose_only_shareable_documents() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        for path in [
+            ".claude/settings.json",
+            ".claude/settings.local.json",
+            ".claude/.credentials.json",
+            ".claude/CLAUDE.md",
+            ".claude/history.jsonl",
+            ".claude/agents/review.md",
+            ".claude/commands/test.md",
+            ".claude/projects/p/memory/note.md",
+            ".claude/todos/t.json",
+            "claude-work/settings.json",
+        ] {
+            touch(home, path);
+        }
+        let roots =
+            discover_roots(home, None, Some(home.join("claude-work")), None, None, None).unwrap();
+        assert_eq!(roots.len(), 2);
+        assert_eq!(roots[0].selector.root, "default");
+        assert_eq!(roots[1].selector.root, "claude_config_dir");
+        let paths: Vec<_> = roots[0]
+            .assets
+            .iter()
+            .map(|asset| asset.relative_path.as_path())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                Path::new("CLAUDE.md"),
+                Path::new("agents/review.md"),
+                Path::new("commands/test.md"),
+                Path::new("settings.json"),
+            ]
+        );
+        assert!(roots[0].assets.iter().all(|asset| asset.trackable_document));
+    }
+
     #[cfg(unix)]
     #[test]
     fn does_not_follow_links_inside_an_inventory_root() {
@@ -335,7 +393,7 @@ mod tests {
             home.join("extra/opencode.json"),
         )
         .unwrap();
-        let roots = discover_roots(home, None, None, Some(home.join("extra")), None).unwrap();
+        let roots = discover_roots(home, None, None, None, Some(home.join("extra")), None).unwrap();
         assert!(roots[0].assets.is_empty());
     }
 }

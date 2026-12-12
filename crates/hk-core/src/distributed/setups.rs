@@ -104,6 +104,7 @@ pub struct FileView {
 
 fn harness_name(harness: Harness) -> &'static str {
     match harness {
+        Harness::Claude => "claude",
         Harness::Codex => "codex",
         Harness::Opencode => "opencode",
         Harness::Hermes => "hermes",
@@ -141,6 +142,7 @@ pub(super) fn parse_setup(id: &str) -> Result<(Harness, Option<&str>)> {
 fn library_name(id: &str) -> Result<String> {
     let (harness, profile) = parse_setup(id)?;
     let base = match harness {
+        Harness::Claude => "Claude Code",
         Harness::Codex => "Codex",
         Harness::Opencode => "OpenCode",
         Harness::Hermes => "Hermes",

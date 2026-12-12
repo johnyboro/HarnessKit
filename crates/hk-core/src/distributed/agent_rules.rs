@@ -3,6 +3,8 @@
 //!
 //! OpenCode agents carry permission rules for skills and MCP servers. Codex
 //! agents can turn skills off; their MCP servers are always the parent's.
+//! Claude Code agents can withhold a whole MCP server through `disallowedTools`
+//! and have no per-skill rule (the `skills` field only preloads).
 
 use super::Harness;
 use super::setups::{FileView, local_roots, parse_setup};
@@ -135,6 +137,47 @@ fn read_opencode(text: &str, rules: &mut AgentRules) -> Result<()> {
     Ok(())
 }
 
+/// The entries of a `tools` style field: a comma-separated string or a list.
+fn tool_list(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::String(text)) => text.split(',').map(|tool| tool.trim().to_owned()).collect(),
+        Some(Value::Sequence(list)) => list
+            .iter()
+            .filter_map(|tool| tool.as_str().map(str::to_owned))
+            .collect(),
+        _ => vec![],
+    }
+    .into_iter()
+    .filter(|tool| !tool.is_empty())
+    .collect()
+}
+
+/// The server a `disallowedTools` entry withholds, `mcp__<server>[__*]`.
+fn blocked_server(tool: &str) -> Option<&str> {
+    let server = tool.strip_prefix("mcp__")?;
+    let server = server.strip_suffix("__*").unwrap_or(server);
+    (!server.is_empty() && server != "*").then_some(server)
+}
+
+fn read_claude(text: &str, rules: &mut AgentRules) -> Result<()> {
+    let fields: Mapping = match front_matter(text) {
+        Some((front, _)) => serde_yaml::from_str(front).context("Invalid agent front matter")?,
+        None => Mapping::new(),
+    };
+    rules.description = fields
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .into();
+    rules.mode = "subagent".into();
+    for tool in tool_list(fields.get("disallowedTools")) {
+        if let Some(server) = blocked_server(&tool) {
+            rules.mcp.insert(server.into(), Access::Deny);
+        }
+    }
+    Ok(())
+}
+
 fn read_codex(text: &str, rules: &mut AgentRules) -> Result<()> {
     let fields: toml::Table = toml::from_str(text).context("Invalid agent TOML")?;
     rules.description = fields
@@ -177,6 +220,7 @@ pub(super) fn collect(files: &[FileView]) -> Vec<AgentRules> {
                 ..AgentRules::default()
             };
             match harness {
+                Harness::Claude => read_claude(&text, &mut rules).ok()?,
                 Harness::Opencode => read_opencode(&text, &mut rules).ok()?,
                 Harness::Codex => read_codex(&text, &mut rules).ok()?,
                 Harness::Hermes => return None,
@@ -280,6 +324,41 @@ fn write_opencode(
     Ok(format!("---\n{front}{rest}"))
 }
 
+fn write_claude(text: &str, name: &str, access: Option<Access>) -> Result<String> {
+    ensure!(
+        matches!(access, None | Some(Access::Deny)),
+        "Claude Code agents can only withhold an MCP server"
+    );
+    ensure!(
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')),
+        "Invalid MCP server name"
+    );
+    let (front, rest) = front_matter(text).context("This agent file has no front matter")?;
+    let fields: Mapping = serde_yaml::from_str(front).context("Invalid agent front matter")?;
+    let as_list = matches!(fields.get("disallowedTools"), Some(Value::Sequence(_)));
+    let mut tools = tool_list(fields.get("disallowedTools"));
+    tools.retain(|tool| blocked_server(tool) != Some(name));
+    if access == Some(Access::Deny) {
+        tools.push(format!("mcp__{name}"));
+    }
+    let mut front = without_key(front, "disallowedTools");
+    if !tools.is_empty() {
+        let value = if as_list {
+            Value::Sequence(tools.into_iter().map(Value::String).collect())
+        } else {
+            Value::String(tools.join(", "))
+        };
+        front.push_str(&serde_yaml::to_string(&Mapping::from_iter([(
+            "disallowedTools".into(),
+            value,
+        )]))?);
+    }
+    Ok(format!("---\n{front}{rest}"))
+}
+
 fn write_codex(text: &str, name: &str, access: Option<Access>) -> Result<String> {
     ensure!(
         access != Some(Access::Ask),
@@ -356,6 +435,13 @@ pub(super) fn set(
     );
     let text = std::fs::read_to_string(&file)?;
     let updated = match harness {
+        Harness::Claude => {
+            ensure!(
+                kind == AccessKind::Mcp,
+                "Claude Code agents have no per-skill rules"
+            );
+            write_claude(&text, name, access)?
+        }
         Harness::Opencode => write_opencode(&text, kind, name, access)?,
         Harness::Codex => {
             ensure!(
@@ -397,6 +483,33 @@ mod tests {
         let cleared = write_opencode(&both, AccessKind::Skill, "deploy", None).unwrap();
         let cleared = write_opencode(&cleared, AccessKind::Mcp, "search", None).unwrap();
         assert_eq!(cleared, text);
+    }
+
+    #[test]
+    fn claude_agents_withhold_whole_mcp_servers() {
+        let text = "---\nname: r\ndescription: Reviews # x\n---\nBody\n";
+        let blocked = write_claude(text, "search", Some(Access::Deny)).unwrap();
+        assert!(
+            blocked.contains("disallowedTools: mcp__search") && blocked.ends_with("---\nBody\n")
+        );
+        let two = write_claude(&blocked, "docs", Some(Access::Deny)).unwrap();
+        let mut rules = AgentRules::default();
+        read_claude(&two, &mut rules).unwrap();
+        assert_eq!(rules.mcp["search"], Access::Deny);
+        assert_eq!(rules.mcp["docs"], Access::Deny);
+        let listed = "---\ndescription: d\ndisallowedTools:\n  - Bash\n  - mcp__docs__*\n---\n";
+        let mut rules = AgentRules::default();
+        read_claude(listed, &mut rules).unwrap();
+        assert_eq!(rules.mcp["docs"], Access::Deny);
+        let cleared = write_claude(listed, "docs", None).unwrap();
+        assert!(cleared.contains("- Bash") && !cleared.contains("mcp__"));
+        assert_eq!(
+            write_claude(&two, "docs", None)
+                .and_then(|text| write_claude(&text, "search", None))
+                .unwrap(),
+            text
+        );
+        assert!(write_claude(text, "search", Some(Access::Ask)).is_err());
     }
 
     #[test]

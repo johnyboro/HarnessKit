@@ -1,5 +1,5 @@
 //! Whole native configuration files (`config.toml`, `config.yaml`,
-//! `opencode.json[c]`).
+//! `opencode.json[c]`, Claude Code `settings.json`).
 //!
 //! A file is never copied verbatim. HarnessKit splits the parsed tree into a
 //! *shared projection* and *local-only* values (credentials, environment and
@@ -29,6 +29,7 @@ pub(super) fn is_config_path(harness: Harness, path: &str) -> bool {
 
 fn format_of(harness: Harness, path: &str) -> Option<Format> {
     match (harness, path) {
+        (Harness::Claude, "settings.json") => Some(Format::Jsonc),
         (Harness::Codex, "config.toml") => Some(Format::Toml),
         (Harness::Hermes, "config.yaml") => Some(Format::Yaml),
         (Harness::Opencode, "opencode.json" | "opencode.jsonc") => Some(Format::Jsonc),
@@ -793,6 +794,54 @@ mod tests {
         let text = fs::read_to_string(root.path().join("config.yaml")).unwrap();
         assert!(text.starts_with("# hermes") && text.contains("api_key: secret"));
         assert!(text.contains("model: b") && text.contains("max_turns: 9"));
+    }
+
+    #[test]
+    fn claude_settings_keep_credentials_and_commands_local_or_sensitive() {
+        let root = tempfile::tempdir().unwrap();
+        let live = "{\n  // mine\n  \"model\": \"opus\",\n  \"env\": {\"ANTHROPIC_AUTH_TOKEN\": \"t\"},\n  \"apiKeyHelper\": \"~/bin/key.sh\",\n  \"awsAuthRefresh\": \"aws sso login\",\n  \"awsCredentialExport\": \"x\",\n  \"otelHeadersHelper\": \"/opt/otel/headers.sh\",\n  \"permissions\": {\"allow\": [\"Bash(ls:*)\"]},\n  \"enabledPlugins\": {\"a@b\": true}\n}\n";
+        fs::write(root.path().join("settings.json"), live).unwrap();
+        let config =
+            NativeConfig::read(Harness::Claude, root.path(), "settings.json", &[]).unwrap();
+        let shared = config.content().unwrap().unwrap();
+        for local in [
+            "ANTHROPIC_AUTH_TOKEN",
+            "apiKeyHelper",
+            "awsAuthRefresh",
+            "awsCredentialExport",
+            "otelHeadersHelper",
+        ] {
+            assert!(!shared.contains(local), "{local}");
+        }
+        assert!(shared.contains("opus") && shared.contains("enabledPlugins"));
+        assert!(normalize(Harness::Claude, "settings.json", live, &[]).is_err());
+        assert!(normalize(Harness::Claude, "settings.json", &shared, &[]).is_ok());
+        assert!(normalize(Harness::Claude, "settings.local.json", &shared, &[]).is_err());
+        for change in [
+            shared.replace("Bash(ls:*)", "Bash"),
+            shared.replace("true", "false"),
+            shared.replace("\"model\"", "\"hooks\": {\"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"echo hi\"}]}]},\n  \"model\""),
+            shared.replace("\"model\"", "\"statusLine\": {\"type\": \"command\", \"command\": \"echo hi\"},\n  \"model\""),
+        ] {
+            assert!(changes_sensitive(Harness::Claude, "settings.json", Some(&shared), &change).unwrap());
+        }
+        assert!(
+            !changes_sensitive(
+                Harness::Claude,
+                "settings.json",
+                Some(&shared),
+                &shared.replace("opus", "sonnet")
+            )
+            .unwrap()
+        );
+        config.deploy(&shared.replace("opus", "sonnet")).unwrap();
+        let text = fs::read_to_string(root.path().join("settings.json")).unwrap();
+        assert!(
+            text.contains("// mine")
+                && text.contains("sonnet")
+                && text.contains("ANTHROPIC_AUTH_TOKEN")
+                && text.contains("~/bin/key.sh")
+        );
     }
 
     #[test]

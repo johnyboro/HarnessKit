@@ -27,13 +27,13 @@ function available(
 
 function AccessControl({
   label,
-  codex,
+  denyOnly,
   value,
   fallback,
   onChange,
 }: {
   label: string;
-  codex: boolean;
+  denyOnly: boolean;
   value: string;
   fallback: Access;
   onChange: (access: string) => Promise<unknown>;
@@ -44,17 +44,17 @@ function AccessControl({
   const change = (access: string) => {
     if (access !== "mixed") track(access, onChange(access));
   };
-  const values = ["allow", ...(codex ? [] : ["ask"]), "deny"] as Access[];
+  const values = ["allow", ...(denyOnly ? [] : ["ask"]), "deny"] as Access[];
   return (
     <AppSelect
       label={label}
       value={shown}
       saving={!!saving}
       options={[
-        // Codex can only switch a skill off, so anything else is its default.
+        // Some agents can only switch something off, so anything else is its default.
         {
           value: "",
-          label: codex
+          label: denyOnly
             ? t("share.access.allow")
             : t("share.access.default", {
                 value: t(`share.access.${fallback}`),
@@ -64,7 +64,7 @@ function AccessControl({
           ? [{ value: "mixed", label: t("share.mode.mixed") }]
           : []),
         ...values
-          .filter((access) => !codex || access === "deny")
+          .filter((access) => !denyOnly || access === "deny")
           .map((access) => ({
             value: access,
             label: t(`share.access.${access}`),
@@ -86,6 +86,10 @@ export function AccessEditor({
   const { t } = useTranslation("environments");
   const send = useSyncStore((s) => s.send);
   const codex = agent.setup === "codex";
+  const claude = agent.setup === "claude";
+  // Codex can only turn skills off; Claude Code can only withhold an MCP server.
+  const denyOnly = (target: "skill" | "mcp") =>
+    target === "skill" ? codex : claude;
   const set = (target: "skill" | "mcp", name: string, access: string) =>
     send({
       kind: "set_access",
@@ -118,7 +122,7 @@ export function AccessEditor({
                 <span className="min-w-0 truncate">{name}</span>
                 <AccessControl
                   label={t("share.access.for", { name })}
-                  codex={codex}
+                  denyOnly={denyOnly(target)}
                   value={rules[name] ?? ""}
                   fallback={rules["*"] ?? "allow"}
                   onChange={(access) => set(target, name, access)}
@@ -133,7 +137,16 @@ export function AccessEditor({
 
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      {list("skill")}
+      {claude ? (
+        <div>
+          <p className="mb-1 text-xs font-medium">{t("share.access.skill")}</p>
+          <p className="text-xs text-muted-foreground">
+            {t("share.access.noSkillRules")}
+          </p>
+        </div>
+      ) : (
+        list("skill")
+      )}
       {codex ? (
         <div>
           <p className="mb-1 text-xs font-medium">{t("share.access.mcp")}</p>
