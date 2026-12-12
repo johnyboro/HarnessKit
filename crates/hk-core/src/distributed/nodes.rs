@@ -28,6 +28,11 @@ pub const LOCAL_ONLY_COMMANDS: &[&str] = &[
     "remove_node",
     "node_status",
     "query_peer_status",
+    // Updating a node's program is never done on someone else's say-so.
+    "get_update_source",
+    "set_update_source",
+    "check_update",
+    "install_update",
 ];
 
 #[derive(Clone, Serialize, Deserialize)]

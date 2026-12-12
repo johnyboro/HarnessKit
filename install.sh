@@ -12,6 +12,12 @@
 set -e
 
 REPO="${HK_REPO:-johnyboro/HarnessKit}"
+case "$REPO" in
+  */*/* | */ | /* | .* | */.* | *[!A-Za-z0-9._/-]* | "")
+    echo "Error: HK_REPO must look like owner/name"; exit 1 ;;
+  */*) ;;
+  *) echo "Error: HK_REPO must look like owner/name"; exit 1 ;;
+esac
 INSTALL_DIR="$HOME/.local/bin"
 
 # Detect OS and architecture
@@ -39,10 +45,13 @@ case "$OS" in
     ;;
 esac
 
-# Get latest release tag
+# Get the latest release
 AUTH=""
 [ -n "${GH_TOKEN:-}" ] && AUTH="Authorization: Bearer $GH_TOKEN"
-TAG=$(curl -fsSL ${AUTH:+-H "$AUTH"} "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | head -1 | sed 's/.*: "//;s/".*//')
+RELEASE=$(curl -fsSL ${AUTH:+-H "$AUTH"} "https://api.github.com/repos/$REPO/releases/latest") || {
+  echo "Error: failed to fetch the latest release of $REPO"; exit 1
+}
+TAG=$(printf '%s' "$RELEASE" | grep '"tag_name"' | head -1 | sed 's/.*: "//;s/".*//')
 if [ -z "$TAG" ]; then
   echo "Error: failed to fetch latest release"
   exit 1
@@ -52,10 +61,28 @@ URL="https://github.com/$REPO/releases/download/$TAG/$BINARY"
 
 echo "Installing HarnessKit CLI $TAG ($ARCH)..."
 
-# Download
+# Download next to the target and move into place, so a running `hk` or an
+# interrupted download never leaves a broken file.
 mkdir -p "$INSTALL_DIR"
-curl -fsSL "$URL" -o "$INSTALL_DIR/hk"
-chmod +x "$INSTALL_DIR/hk"
+TMP=$(mktemp "$INSTALL_DIR/.hk.XXXXXX")
+trap 'rm -f "$TMP"' EXIT
+curl -fsSL "$URL" -o "$TMP"
+
+# Check the download against the checksum GitHub lists for the file, when it
+# lists one and a tool to compute it exists.
+WANT=$(printf '%s\n' "$RELEASE" | awk -v b="$BINARY" '$0 ~ "\"name\": *\""b"\"" {f=1} f && /"digest"/ {print; exit}' | sed 's/.*sha256:\([0-9a-f]*\).*/\1/')
+if [ -n "$WANT" ]; then
+  if command -v sha256sum >/dev/null 2>&1; then GOT=$(sha256sum "$TMP" | cut -d' ' -f1)
+  elif command -v shasum >/dev/null 2>&1; then GOT=$(shasum -a 256 "$TMP" | cut -d' ' -f1)
+  else GOT=""; fi
+  if [ -n "$GOT" ] && [ "$GOT" != "$WANT" ]; then
+    echo "Error: the download does not match its checksum"; exit 1
+  fi
+fi
+
+chmod +x "$TMP"
+mv -f "$TMP" "$INSTALL_DIR/hk"
+trap - EXIT
 
 echo "Installed hk to $INSTALL_DIR/hk"
 

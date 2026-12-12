@@ -36,13 +36,17 @@ jobs:
       - name: Build
         run: |
           npm run build
-          cargo build --release -p hk-cli --target x86_64-unknown-linux-musl
+          cargo build --release --locked -p hk-cli --target x86_64-unknown-linux-musl
 
+      # The release is created as a draft and published only once the file is
+      # attached, so `releases/latest` never points at one without it.
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
         run: |
           cp target/x86_64-unknown-linux-musl/release/hk hk-linux-x64
-          gh release view "${{ github.ref_name }}" >/dev/null 2>&1 \
-            || gh release create "${{ github.ref_name }}" --title "${{ github.ref_name }}" --generate-notes
-          gh release upload "${{ github.ref_name }}" hk-linux-x64 --clobber
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --draft --title "$TAG" --generate-notes
+          gh release upload "$TAG" hk-linux-x64 --clobber
+          gh release edit "$TAG" --draft=false

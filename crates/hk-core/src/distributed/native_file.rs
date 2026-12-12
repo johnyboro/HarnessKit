@@ -48,6 +48,17 @@ pub(super) fn replace(path: &Path, original: Option<&str>, contents: &str) -> Re
     Ok(())
 }
 
+/// Write `state` unless the file already holds exactly that, which spares an
+/// fsync on every idle background cycle.
+pub(super) fn save_state_if_changed(path: &Path, state: &impl Serialize) -> Result<()> {
+    if fs::read(path)
+        .is_ok_and(|current| current == serde_json::to_vec_pretty(state).unwrap_or_default())
+    {
+        return Ok(());
+    }
+    save_state(path, state)
+}
+
 pub(super) fn save_state(path: &Path, state: &impl Serialize) -> Result<()> {
     let mut pending =
         tempfile::NamedTempFile::new_in(path.parent().context("Missing state directory")?)?;

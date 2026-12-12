@@ -39,8 +39,11 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
         for entry in fs::read_dir(from)? {
             let entry = entry?;
             let kind = entry.file_type()?;
-            // Links inside a skill are left out rather than followed.
-            if kind.is_dir() || kind.is_file() {
+            // Links inside a skill are left out rather than followed, and so
+            // are folders that can be fetched again and may be huge.
+            let name = entry.file_name();
+            let rebuildable = kind.is_dir() && (name == ".git" || name == "node_modules");
+            if (kind.is_dir() || kind.is_file()) && !rebuildable {
                 copy(&entry.path(), &to.join(entry.file_name()))?;
             }
         }
@@ -213,6 +216,12 @@ pub fn restore(data_dir: &Path, id: &str) -> Result<String> {
     ensure!(source.exists(), "That backup is gone");
     let parent = path.parent().context("Invalid backup path")?;
     fs::create_dir_all(parent)?;
+    // Copy first: if that fails nothing has been touched.
+    let staging = tempfile::Builder::new()
+        .prefix(".hk-restore-")
+        .tempdir_in(parent)?;
+    let fresh = staging.path().join("new");
+    copy(&source, &fresh)?;
     if path.exists() {
         let (agent, name) = key
             .strip_prefix("skill/")
@@ -225,7 +234,7 @@ pub fn restore(data_dir: &Path, id: &str) -> Result<String> {
             fs::remove_file(&path)?;
         }
     }
-    copy(&source, &path)?;
+    fs::rename(&fresh, &path)?;
     Ok(key)
 }
 
@@ -261,5 +270,20 @@ mod tests {
         assert_eq!(list(home.path()).len(), 1);
         clear(home.path(), None).unwrap();
         assert!(list(home.path()).is_empty());
+    }
+
+    #[test]
+    fn rebuildable_folders_are_left_out() {
+        let home = tempfile::tempdir().unwrap();
+        let skill = home.path().join("skills/demo");
+        for folder in [".git", "node_modules/pkg", "src"] {
+            fs::create_dir_all(skill.join(folder)).unwrap();
+            fs::write(skill.join(folder).join("f"), "x").unwrap();
+        }
+        fs::write(skill.join("SKILL.md"), "s").unwrap();
+        save(home.path(), "codex", "demo", &skill).unwrap();
+        let copy = home.path().join(FOLDER).join(&list(home.path())[0].id);
+        assert!(copy.join("SKILL.md").exists() && copy.join("src/f").exists());
+        assert!(!copy.join(".git").exists() && !copy.join("node_modules").exists());
     }
 }

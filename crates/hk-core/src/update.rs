@@ -41,11 +41,17 @@ pub fn valid_repo(repo: &str) -> bool {
     part(parts.next()) && part(parts.next()) && parts.next().is_none()
 }
 
-/// `owner/name`, from `HK_UPDATE_REPO`, then the saved choice, then the default.
-pub fn source(data_dir: &Path) -> String {
+/// `HK_UPDATE_REPO`, when set to a usable `owner/name`. It decides where updates
+/// come from and cannot be changed from the app.
+pub fn source_from_environment() -> Option<String> {
     std::env::var("HK_UPDATE_REPO")
         .ok()
         .filter(|repo| valid_repo(repo))
+}
+
+/// `owner/name`, from `HK_UPDATE_REPO`, then the saved choice, then the default.
+pub fn source(data_dir: &Path) -> String {
+    source_from_environment()
         .or_else(|| {
             let saved = std::fs::read(settings_path(data_dir)).ok()?;
             serde_json::from_slice::<Settings>(&saved).ok()?.repo
@@ -91,12 +97,15 @@ fn client() -> Result<reqwest::blocking::Client> {
         .build()?)
 }
 
-/// A token lets a private repository be used.
+/// A token lets a private repository be used. It is only ever sent to GitHub's
+/// API, never to whatever other address a release points at.
 fn token() -> Option<String> {
     ["GH_TOKEN", "GITHUB_TOKEN"]
         .iter()
         .find_map(|name| std::env::var(name).ok().filter(|t| !t.is_empty()))
 }
+
+const API: &str = "https://api.github.com/";
 
 fn get(
     client: &reqwest::blocking::Client,
@@ -104,27 +113,54 @@ fn get(
     accept: &str,
 ) -> Result<reqwest::blocking::Response> {
     let mut request = client.get(url).header("Accept", accept);
-    if let Some(token) = token() {
+    if let Some(token) = token().filter(|_| url.starts_with(API)) {
         request = request.bearer_auth(token);
     }
     let response = request
         .send()
         .with_context(|| format!("Could not reach {url}"))?;
-    ensure!(
-        response.status().is_success(),
-        "{url} answered {}{}",
-        response.status(),
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let limited = matches!(status.as_u16(), 403 | 429)
+        && response
+            .headers()
+            .get("x-ratelimit-remaining")
+            .is_some_and(|left| left == "0");
+    if limited {
+        bail!("GitHub's limit for anonymous requests is used up. Set GH_TOKEN, or try again later");
+    }
+    bail!(
+        "{url} answered {status}{}",
+        if status == reqwest::StatusCode::NOT_FOUND {
             " (no release there, or a private repository: set GH_TOKEN)"
         } else {
             ""
         }
-    );
-    Ok(response)
+    )
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// This program's file. After an update replaced it Linux reports the old name
+/// with " (deleted)" appended.
+fn running_exe() -> Result<PathBuf> {
+    static EXE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(exe) = EXE.get() {
+        return Ok(exe.clone());
+    }
+    let exe = std::env::current_exe()?;
+    let exe = match exe
+        .to_str()
+        .and_then(|name| name.strip_suffix(" (deleted)"))
+    {
+        Some(name) => PathBuf::from(name),
+        None => exe,
+    };
+    Ok(EXE.get_or_init(|| exe).clone())
 }
 
 /// What a repository's newest release offers this machine.
@@ -136,7 +172,7 @@ pub struct Check {
     /// Whether it differs from the program that is running.
     pub available: bool,
     #[serde(skip)]
-    asset: Option<(String, Option<String>)>,
+    asset: Option<(String, String)>,
 }
 
 /// Look at the newest release of `repo`.
@@ -154,45 +190,97 @@ pub fn check(repo: &str) -> Result<Check> {
         .iter()
         .find(|asset| asset.name == wanted)
         .with_context(|| format!("{} has no {wanted} file", release.tag_name))?;
+    // Without a checksum there is no telling a good download from a bad one.
     let digest = asset
         .digest
         .as_deref()
         .and_then(|d| d.strip_prefix("sha256:"))
-        .map(str::to_owned);
-    let exe = std::env::current_exe()?.canonicalize()?;
+        .map(str::to_owned)
+        .with_context(|| format!("{} publishes no checksum for {wanted}", release.tag_name))?;
+    let exe = running_exe()?.canonicalize()?;
     let current = hex(&Sha256::digest(std::fs::read(&exe)?));
     Ok(Check {
         repo: repo.to_owned(),
         tag: release.tag_name,
         notes: release.body.unwrap_or_default(),
-        available: digest.as_deref() != Some(current.as_str()),
+        available: digest != current,
         asset: Some((asset.url.clone(), digest)),
     })
+}
+
+/// Only one update may write the program at a time.
+static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct Installing;
+
+impl Installing {
+    fn begin() -> Result<Self> {
+        ensure!(
+            !INSTALLING.swap(true, std::sync::atomic::Ordering::SeqCst),
+            "An update is already running"
+        );
+        Ok(Self)
+    }
+}
+
+impl Drop for Installing {
+    fn drop(&mut self) {
+        INSTALLING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Replace the running program with the release `found` describes. The new
 /// one is used after a restart.
 pub fn install(found: &Check) -> Result<()> {
-    let (url, digest) = found.asset.as_ref().context("Nothing to install")?;
+    let _only_one = Installing::begin()?;
+    let (url, expected) = found.asset.as_ref().context("Nothing to install")?;
+    let exe = running_exe()?.canonicalize()?;
+    let dir = exe.parent().context("The program has no folder")?;
+    // Fail before downloading if the folder can't be written.
+    let name = exe.file_name().and_then(|n| n.to_str()).unwrap_or("hk");
+    let staged = dir.join(format!(".{name}.update-{}", std::process::id()));
     let bytes = get(&client()?, url, "application/octet-stream")?.bytes()?;
-    if let Some(expected) = digest {
-        ensure!(
-            &hex(&Sha256::digest(&bytes)) == expected,
-            "The download does not match its checksum; nothing was changed"
-        );
+    ensure!(
+        &hex(&Sha256::digest(&bytes)) == expected,
+        "The download does not match its checksum; nothing was changed"
+    );
+    let result = put(&staged, &bytes).and_then(|()| swap(&staged, &exe));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
     }
-    let exe = std::env::current_exe()?.canonicalize()?;
-    let staged = exe.with_extension("new");
-    std::fs::write(&staged, &bytes)?;
+    result
+}
+
+fn put(staged: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o755);
+    let mut file = options
+        .open(staged)
+        .with_context(|| format!("Could not write {}", staged.display()))?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn swap(staged: &Path, exe: &Path) -> Result<()> {
+    std::fs::rename(staged, exe)?;
+    Ok(())
+}
+
+/// A running program can't be overwritten on Windows, but it can be renamed.
+#[cfg(windows)]
+fn swap(staged: &Path, exe: &Path) -> Result<()> {
+    let old = exe.with_extension("old");
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(exe, &old)?;
+    if let Err(error) = std::fs::rename(staged, exe) {
+        let _ = std::fs::rename(&old, exe);
+        return Err(error.into());
     }
-    // A running program can't be overwritten on Windows, but it can be renamed.
-    #[cfg(windows)]
-    std::fs::rename(&exe, exe.with_extension("old"))?;
-    std::fs::rename(&staged, &exe)?;
     Ok(())
 }
 

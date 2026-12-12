@@ -37,6 +37,11 @@ export const LOCAL_ONLY_COMMANDS = new Set([
   "node_status",
   "server_info",
   "query_peer_status",
+  // Each machine updates its own program.
+  "get_update_source",
+  "set_update_source",
+  "check_update",
+  "install_update",
   "set_app_icon",
   "set_title_bar_color",
   "open_in_system",

@@ -8,7 +8,10 @@ use super::builtin;
 use super::library::SyncPolicy;
 use super::merge::{self, FileWrite, SharedItem, SharedState};
 use super::setups::{self, FileView, SetupView, Share, ShareKind};
-use super::{EnvironmentIdentity, Harness, Library, NodeRegistry, native_file::save_state};
+use super::{
+    EnvironmentIdentity, Harness, Library, NodeRegistry,
+    native_file::{save_state, save_state_if_changed},
+};
 use crate::adapter::{AgentAdapter, hermes::HermesAdapter};
 use crate::models::{ConfigScope, Extension, ExtensionKind};
 use crate::store::Store;
@@ -773,12 +776,21 @@ impl Cycle<'_> {
                 fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))?;
             }
         }
-        if target.exists() {
+        let old = staging.path().join("old");
+        let replaced = target.exists();
+        if replaced {
             super::backups::save(self.library.data_dir(), agent, name, &target)?;
             copy_tree(&target, &fresh, true)?;
-            fs::rename(&target, staging.path().join("old"))?;
+            fs::rename(&target, &old)?;
         }
-        fs::rename(&fresh, &target)?;
+        if let Err(failure) = fs::rename(&fresh, &target) {
+            // Put the skill back rather than leave the folder missing, which
+            // the next cycle would take for a deletion.
+            if replaced {
+                let _ = fs::rename(&old, &target);
+            }
+            return Err(failure.into());
+        }
         self.local.items.entry(key.to_owned()).or_default().base = Some(hash(files));
         self.changed = true;
         Ok(())
@@ -1087,18 +1099,21 @@ impl Cycle<'_> {
         let deleted = |cycle: &Cycle<'_>, key: &str| -> bool {
             // Only a copy this machine already had in sync is one that was
             // deleted elsewhere. One that was installed again since is new.
-            let had = cycle
+            let base = cycle
                 .local
                 .items
                 .get(key)
-                .is_some_and(|item| item.base.is_some());
-            had && cycle.shared.deleted.get(key).is_some_and(|was| {
-                cycle
-                    .local_files(key)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|files| &hash(&files) == was)
-            })
+                .and_then(|item| item.base.as_ref());
+            // Unchanged since it was synced: edits made here are kept, and the
+            // deleting machine may itself have edited it before deleting.
+            cycle.shared.deleted.contains_key(key)
+                && base.is_some_and(|base| {
+                    cycle
+                        .local_files(key)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|files| &hash(&files) == base)
+                })
         };
         let gone: Vec<String> = keys
             .iter()
@@ -1261,8 +1276,11 @@ impl Library {
             changed: false,
         };
         let result = work(&mut cycle);
-        save_state(&self.data_dir().join(LOCAL), &cycle.local)?;
-        result
+        let saved = save_state_if_changed(&self.data_dir().join(LOCAL), &cycle.local);
+        // The failure of the work itself is the one worth reporting.
+        let done = result?;
+        saved?;
+        Ok(done)
     }
 
     /// The mode this machine chose for a setup's files, if it chose one.

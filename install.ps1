@@ -1,3 +1,6 @@
+# NOTE: this script installs upstream HarnessKit. The distributed fork publishes
+# Linux builds only (see install.sh).
+#
 # HarnessKit CLI installer for Windows — downloads the latest `hk` binary
 # to ~/.local/bin. Re-run to update to the latest version.
 #

@@ -238,3 +238,19 @@ This replaces the item and file lists on the Environments page.
   Codex `[[skills.config]]` for skills only.
 - Pages: sharing and agents on Agents, item status on Extensions, machines,
   default mode and remote copy on Environments.
+
+
+## Updating the program
+
+`hk update` (and the Update button in Settings) replaces the running `hk` with
+the newest GitHub release of a configured repository (`owner/name`, default
+`johnyboro/HarnessKit`, chosen in Settings, `hk update --repo … --save`, or the
+`HK_UPDATE_REPO` variable which also locks the choice). The download must match
+the SHA-256 digest GitHub lists for the file; a release without one is refused.
+
+Trust boundary: whoever holds a node's web token can pick the source repository
+and install from it, which is as powerful as running a program as that user.
+For that reason the update commands (`get_update_source`, `set_update_source`,
+`check_update`, `install_update`) are local to the node that serves the page and
+are never forwarded to other nodes, and a token-less server refuses to change the
+source or install. `GH_TOKEN` is only ever sent to `api.github.com`.
