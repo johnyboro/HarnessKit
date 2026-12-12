@@ -1,9 +1,12 @@
 {
-  "title": "Update to {{version}}",
+  "title": "Update to v{{version}}",
   "later": "Later",
   "updateNow": "Update Now",
   "updating": "Updating...",
   "close": "Close",
   "viewInstructions": "View Update Instructions",
-  "restartNote": "Restart HarnessKit afterwards to use it."
+  "restartNote": "Restart HarnessKit afterwards to use it.",
+  "titleRelease": "Update to {{version}}",
+  "available": "{{version}} available",
+  "update": "Update"
 }

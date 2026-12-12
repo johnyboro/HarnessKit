@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { transport } from "@/lib/transport";
+import { failureMessage } from "./sync-store";
 import { cleanChangelog, DISMISS_KEY_PREFIX } from "./update-store";
 
 const MIN_UPDATE_CHECK_VISIBLE_MS = 600;
@@ -16,6 +17,8 @@ interface WebUpdateState {
   /** Available update payload, null if none or not yet checked. */
   available: { version: string; body: string } | null;
   checking: boolean;
+  /** Why the last check could not tell, null when it could. */
+  error: string | null;
   installing: boolean;
   /** The release that was installed and now waits for a restart. */
   installed: string | null;
@@ -24,7 +27,9 @@ interface WebUpdateState {
   /** User dismissed the reminder for `available.version` (sidebar card hidden). */
   dismissed: boolean;
 
-  /** Look at the newest release of the configured repository. */
+  /** Look at the newest release of the configured repository. With `force`,
+   *  a check already on its way is waited for and then done again, because
+   *  what it asked may be out of date (the repository was just changed). */
   checkForUpdate: (force?: boolean) => Promise<void>;
   /** Download the newest release over this program. It runs after a restart. */
   install: () => Promise<boolean>;
@@ -36,30 +41,33 @@ interface WebUpdateState {
   dismissUpdate: () => void;
 }
 
-export const useWebUpdateStore = create<WebUpdateState>((set, get) => ({
-  available: null,
-  checking: false,
-  installing: false,
-  installed: null,
-  showDialog: false,
-  dismissed: false,
+let inflight: Promise<void> | undefined;
 
-  async checkForUpdate() {
-    if (get().checking) return;
+function wasDismissed(tag: string): boolean {
+  try {
+    return localStorage.getItem(`${DISMISS_KEY_PREFIX}${tag}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export const useWebUpdateStore = create<WebUpdateState>((set, get) => {
+  const look = async () => {
     const startedAt = Date.now();
-    set({ checking: true });
+    set({ checking: true, error: null });
     try {
-      const found = await transport<Check>("check_update").catch(() => null);
+      const found = await transport<Check>("check_update");
       if (!found?.available) {
         set({ available: null });
         return;
       }
-      const dismissed =
-        localStorage.getItem(`${DISMISS_KEY_PREFIX}${found.tag}`) === "1";
       set({
         available: { version: found.tag, body: cleanChangelog(found.notes) },
-        dismissed,
+        dismissed: wasDismissed(found.tag),
       });
+    } catch (failure) {
+      // Not knowing is not the same as being up to date.
+      set({ error: failureMessage(failure) });
     } finally {
       const remaining = MIN_UPDATE_CHECK_VISIBLE_MS - (Date.now() - startedAt);
       if (remaining > 0) {
@@ -67,38 +75,57 @@ export const useWebUpdateStore = create<WebUpdateState>((set, get) => ({
       }
       set({ checking: false });
     }
-  },
+  };
+  return {
+    available: null,
+    checking: false,
+    error: null,
+    installing: false,
+    installed: null,
+    showDialog: false,
+    dismissed: false,
 
-  async install() {
-    if (get().installing) return false;
-    set({ installing: true });
-    try {
-      const done = await transport<Check>("install_update");
-      set({ installed: done.tag, available: null, showDialog: false });
-      return true;
-    } finally {
-      set({ installing: false });
-    }
-  },
+    async checkForUpdate(force = false) {
+      if (inflight && !force) return inflight;
+      while (inflight) await inflight;
+      const mine = look().finally(() => {
+        if (inflight === mine) inflight = undefined;
+      });
+      inflight = mine;
+      return mine;
+    },
 
-  promptUpdate() {
-    if (get().available) {
-      set({ showDialog: true });
-    }
-  },
+    async install() {
+      if (get().installing) return false;
+      set({ installing: true });
+      try {
+        const done = await transport<Check>("install_update");
+        set({ installed: done.tag, available: null, showDialog: false });
+        return true;
+      } finally {
+        set({ installing: false });
+      }
+    },
 
-  dismissDialog() {
-    set({ showDialog: false });
-  },
+    promptUpdate() {
+      if (get().available) {
+        set({ showDialog: true });
+      }
+    },
 
-  dismissUpdate() {
-    const { available } = get();
-    if (!available) return;
-    try {
-      localStorage.setItem(`${DISMISS_KEY_PREFIX}${available.version}`, "1");
-    } catch {
-      // localStorage unavailable — keep the in-memory dismissal anyway
-    }
-    set({ showDialog: false, dismissed: true });
-  },
-}));
+    dismissDialog() {
+      set({ showDialog: false });
+    },
+
+    dismissUpdate() {
+      const { available } = get();
+      if (!available) return;
+      try {
+        localStorage.setItem(`${DISMISS_KEY_PREFIX}${available.version}`, "1");
+      } catch {
+        // localStorage unavailable — keep the in-memory dismissal anyway
+      }
+      set({ showDialog: false, dismissed: true });
+    },
+  };
+});

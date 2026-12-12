@@ -24,6 +24,7 @@ export function ItemMachines({ keys }: { keys: string[] }) {
   const machines = useOverview();
   const act = useSyncStore((s) => s.act);
   const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<string>();
   if (machines.length < 2) return null;
   return (
     <div className="mt-3">
@@ -72,13 +73,20 @@ export function ItemMachines({ keys }: { keys: string[] }) {
                         disabled={!!busy}
                         onClick={async () => {
                           setBusy(id);
-                          await act([
-                            {
-                              env,
-                              request: { kind: "apply", key: item.key },
-                            },
-                          ]);
-                          setBusy(undefined);
+                          setError(undefined);
+                          try {
+                            const done = await act([
+                              {
+                                env,
+                                request: { kind: "apply", key: item.key },
+                              },
+                            ]);
+                            if (!done) {
+                              setError(useSyncStore.getState().error);
+                            }
+                          } finally {
+                            setBusy(undefined);
+                          }
                         }}
                       >
                         {busy === id ? t("share.saving") : t(`share.${action}`)}
@@ -91,6 +99,11 @@ export function ItemMachines({ keys }: { keys: string[] }) {
           );
         })}
       </ul>
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

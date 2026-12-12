@@ -15,7 +15,7 @@ import { NavLink } from "react-router-dom";
 import { fileNeedsAttention, itemNeedsAttention } from "@/lib/sync";
 import { isDesktop } from "@/lib/transport";
 import { useServerInfo } from "@/lib/use-server-info";
-import { useSyncStore } from "@/stores/sync-store";
+import { pollDelay, useSyncStore } from "@/stores/sync-store";
 import { EnvironmentSwitcher } from "./environment-switcher";
 import { ScopeSwitcher } from "./scope-switcher";
 import { UpdateCard } from "./update-card";
@@ -90,10 +90,22 @@ export function Sidebar() {
   const report = useSyncStore((s) => s.report);
   const load = useSyncStore((s) => s.load);
   useEffect(() => {
-    void load();
-    // Other machines can change things at any time.
-    const timer = setInterval(() => void load(), 60_000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const next = () => {
+      if (!stopped) timer = setTimeout(() => void tick(), pollDelay());
+    };
+    // Other machines can change things at any time; nobody sees a hidden
+    // window, and a machine that keeps failing is asked less often.
+    const tick = async () => {
+      if (!document.hidden) await load();
+      next();
+    };
+    void load().then(next);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [load]);
   // Skills of a named Hermes profile are handled on the Agents page.
   const items = report && [...report.items, ...report.untracked];

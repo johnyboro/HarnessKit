@@ -55,9 +55,14 @@ function reviewOn(
     native_profile: file.native_profile,
     action: { kind, sha256 },
   };
-  return env
-    ? invokeOn<Review>(env, "review_library_document", { request })
-    : transport<Review>("review_library_document", { request });
+  // The library is locked for each request, so wait behind the others.
+  return useSyncStore
+    .getState()
+    .queued(() =>
+      env
+        ? invokeOn<Review>(env, "review_library_document", { request })
+        : transport<Review>("review_library_document", { request }),
+    );
 }
 
 /** After one machine settled on a version, bring the others waiting for it. */

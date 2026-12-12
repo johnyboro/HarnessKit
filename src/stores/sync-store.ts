@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { combine, type MachineReport, targets } from "@/lib/all-machines";
 import { ALL_TARGET, getEnvironmentTarget } from "@/lib/environment-target";
+import i18n from "@/lib/i18n";
 import { type SyncReport, thisMachine } from "@/lib/sync";
 import { invokeOn, transport } from "@/lib/transport";
 
@@ -21,7 +22,11 @@ interface SyncState {
   machines?: MachineReport[];
   /** The same, whichever environment is selected, for views that compare. */
   overview?: MachineReport[];
+  /** Read every machine; reads already on their way are shared. */
   loadOverview: () => Promise<void>;
+  /** Run something that talks to the library in its turn, after the requests
+   *  already waiting, so two never overlap. */
+  queued: <T>(work: () => Promise<T>) => Promise<T>;
   /** Being deleted from every machine, so nothing about them needs deciding. */
   leaving: ReadonlySet<string>;
   /** Make changes on particular machines, one after another. */
@@ -46,38 +51,93 @@ export function failureMessage(failure: unknown): string {
 let queue: Promise<unknown> = Promise.resolve();
 const changed: Array<() => void> = [];
 
+/** Counts every request put in line (see `enqueue`), so a read that started earlier can tell its
+ *  answer is already out of date. */
+let epoch = 0;
+/** What the last message in `error` came from: a read heals itself, a write
+ *  stays until the next write. */
+let errorFrom: "read" | "write" | undefined;
+/** Reads in a row that failed, to wait longer between polls. */
+let failedReads = 0;
+
+const POLL_MS = 60_000;
+const MAX_BACKOFF = 4;
+
+/** How long to wait before reading again: longer while reads keep failing. */
+export function pollDelay() {
+  return POLL_MS * 2 ** Math.min(failedReads, MAX_BACKOFF);
+}
+
 /** Run `listener` after something here may have changed files. */
 export function onSyncChange(listener: () => void) {
   changed.push(listener);
 }
 
+/** Tell everyone who asked; one that throws must not keep the others, or the
+ *  requests waiting behind this one, from running. */
+function notifyChanged() {
+  for (const listener of changed) {
+    try {
+      listener();
+    } catch (failure) {
+      console.error("sync change listener failed", failure);
+    }
+  }
+}
+
+/** The library takes one request at a time, so they are run in turn. */
+function enqueue<T>(work: () => Promise<T>, changes = true): Promise<T> {
+  if (changes) epoch++;
+  const result = queue.then(work);
+  // A failure belongs to whoever asked; the next in line still runs.
+  queue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 export const useSyncStore = create<SyncState>((set, get) => {
   const ask = (env: string, request: SyncRequest) =>
     invokeOn<SyncReport>(env, "library_items", { request });
+  const fail = (message: string | undefined, from: "read" | "write") => {
+    errorFrom = message ? from : undefined;
+    set({ error: message });
+  };
 
   /** Send to every machine concerned, and report what they all say. */
   const runEverywhere = async (request: SyncRequest) => {
-    const failed: string[] = [];
+    const failures: { name: string; reason: string }[] = [];
+    const applied = new Set<string>();
     const nodes = await invokeOn<Node[]>("local", "list_nodes", {});
     const names = new Map(nodes.map((node) => [node.id, node.name]));
+    const everyone = ["local", ...names.keys()];
     const known = new Map(get().machines?.map((m) => [m.env, m.report]));
     const nameOf = (env: string) => {
       const report = known.get(env);
       return (report && thisMachine(report)) ?? names.get(env) ?? env;
     };
     const tell = async (env: string, what: SyncRequest) => {
+      const name = nameOf(env);
       try {
         known.set(env, await ask(env, what));
+        if (what === request) applied.add(name);
       } catch (failure) {
-        failed.push(`${nameOf(env)}: ${failureMessage(failure)}`);
+        // What it said before is not what it holds now.
+        if (what.kind === "list") known.delete(env);
+        failures.push({ name, reason: failureMessage(failure) });
       }
     };
+    const listAll = (except?: string) =>
+      Promise.all(
+        everyone
+          .filter((env) => env !== except)
+          .map((env) => tell(env, { kind: "list" })),
+      );
 
     // A change needs to know who has what, so look first if nobody has yet.
     if (request.kind !== "list" && !get().machines) {
-      await Promise.all(
-        ["local", ...names.keys()].map((env) => tell(env, { kind: "list" })),
-      );
+      await listAll();
     }
     const seen = [...known].map(([env, report]) => ({
       env,
@@ -88,12 +148,17 @@ export const useSyncStore = create<SyncState>((set, get) => {
       request.kind === "list" ? null : targets(request, get().machines ?? seen);
     if (to) {
       for (const env of names.keys()) {
-        if (!known.has(env)) failed.push(`${nameOf(env)}: not reached`);
+        if (!known.has(env)) {
+          failures.push({
+            name: nameOf(env),
+            reason: i18n.t("environments:errors.notReached"),
+          });
+        }
       }
-    }
-    if (to) {
       // This machine first: the library takes the choice from here.
       for (const env of to) await tell(env, request);
+      // What each machine holds now, not what it held before.
+      await listAll();
     } else {
       if (request.kind !== "list") {
         await tell("local", request);
@@ -112,28 +177,33 @@ export const useSyncStore = create<SyncState>((set, get) => {
           }
         }
       }
-      await Promise.all(
-        ["local", ...names.keys()]
-          .filter((env) => request.kind === "list" || env !== "local")
-          .map((env) => tell(env, { kind: "list" })),
-      );
+      await listAll(request.kind === "list" ? undefined : "local");
     }
-    const machines = ["local", ...names.keys()].flatMap((env) => {
+    const machines = everyone.flatMap((env) => {
       const report = known.get(env);
       return report ? [{ env, name: nameOf(env), report }] : [];
     });
-    if (machines[0]?.env !== "local") throw failed.join("\n");
+    const lines = failures.map((f) => `${f.name}: ${f.reason}`);
+    if (to && applied.size && failures.length) {
+      lines.unshift(
+        i18n.t("environments:errors.appliedAndFailed", {
+          ok: [...applied].join(", "),
+          failed: [...new Set(failures.map((f) => f.name))].join(", "),
+        }),
+      );
+    }
+    if (machines[0]?.env !== "local") throw lines.join("\n");
     return {
       machines,
       report: combine(machines),
       peers: machines[0].report.peers,
-      failed: failed.join("\n"),
+      failed: lines.join("\n"),
     };
   };
 
   const run = async (request: SyncRequest) => {
     const writes = request.kind !== "list";
-    if (writes) set({ error: undefined });
+    if (writes) fail(undefined, "write");
     try {
       let report: SyncReport;
       let machines: MachineReport[] | undefined;
@@ -153,16 +223,23 @@ export const useSyncStore = create<SyncState>((set, get) => {
         machines,
         // Elsewhere it is read again when next needed.
         overview: machines ?? (writes ? undefined : get().overview),
-        error: failed || undefined,
       });
-      if (writes) for (const listener of changed) listener();
+      // A read says nothing new about an earlier failure, unless the failure
+      // came from a read that now works.
+      if (failed) fail(failed, writes ? "write" : "read");
+      else if (writes || errorFrom === "read") fail(undefined, "write");
+      if (!writes) failedReads = failed ? failedReads + 1 : 0;
+      if (writes) notifyChanged();
       return !failed;
     } catch (failure) {
-      set({ error: failureMessage(failure) });
+      fail(failureMessage(failure), writes ? "write" : "read");
+      if (!writes) failedReads++;
       return false;
     }
   };
-  const loadOverview = async () => {
+
+  /** What each machine reports; one that cannot be asked is left out. */
+  const readOverview = async () => {
     try {
       const nodes = await invokeOn<Node[]>("local", "list_nodes", {});
       const asked = [{ id: "local", name: "" }, ...nodes];
@@ -176,11 +253,34 @@ export const useSyncStore = create<SyncState>((set, get) => {
           }
         }),
       );
-      set({ overview: found.filter((machine) => !!machine) });
+      return found.filter((machine) => !!machine);
     } catch {
       // The desktop app has no other environments to compare with.
-      set({ overview: [] });
+      return [];
     }
+  };
+
+  let loading: Promise<void> | undefined;
+  const loadOverview = () => {
+    loading ??= (async () => {
+      try {
+        // A change asked for meanwhile makes the answer old: ask again behind it.
+        for (let done = false; !done; ) {
+          // Taken now: whatever is asked for after this is behind this read in
+          // line, and makes what it finds old.
+          const asked = epoch;
+          done = await enqueue(async () => {
+            const found = await readOverview();
+            if (asked !== epoch) return false;
+            set({ overview: found });
+            return true;
+          }, false);
+        }
+      } finally {
+        loading = undefined;
+      }
+    })();
+    return loading;
   };
 
   const runSteps = async (steps: Step[]) => {
@@ -203,31 +303,27 @@ export const useSyncStore = create<SyncState>((set, get) => {
     }
     set({ overview: undefined });
     await run({ kind: "list" });
-    for (const listener of changed) listener();
-    if (failed.length) set({ error: failed.join("\n") });
+    notifyChanged();
+    if (failed.length) fail(failed.join("\n"), "write");
     return !failed.length;
   };
 
-  // The library takes one request at a time, so they are sent in turn.
-  const send = (request: SyncRequest) => {
-    const result = queue.then(() => run(request));
-    queue = result;
-    return result;
-  };
+  const send = (request: SyncRequest) => enqueue(() => run(request));
   return {
     showBuiltin: false,
     leaving: new Set(),
     setShowBuiltin: (showBuiltin) => set({ showBuiltin }),
     load: async () => {
       await send({ kind: "list" });
+      // Elsewhere the overview is the same read, so it is kept fresh too.
+      if (!everywhere() && get().overview) await loadOverview();
     },
     send,
     loadOverview,
+    queued: (work) => enqueue(work),
     act: (steps) => {
-      set({ error: undefined });
-      const result = queue.then(() => runSteps(steps));
-      queue = result;
-      return result;
+      fail(undefined, "write");
+      return enqueue(() => runSteps(steps));
     },
   };
 });
