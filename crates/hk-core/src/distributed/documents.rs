@@ -22,6 +22,14 @@ pub(super) fn document_kind(harness: Harness, path: &str) -> Result<AssetKind> {
         | (Harness::Codex, "AGENTS.md" | "AGENTS.override.md")
         | (Harness::Opencode, "AGENTS.md")
         | (Harness::Hermes, "SOUL.md") => Ok(AssetKind::Instructions),
+        (Harness::Antigravity, path) if path.starts_with("rules/") => {
+            validate_document_path(path, &["rules/"], ".md")?;
+            Ok(AssetKind::Instructions)
+        }
+        (Harness::Antigravity, path) if path.starts_with("mcp/") => {
+            validate_document_path(path, &["mcp/"], ".json")?;
+            Ok(AssetKind::Mcp)
+        }
         (Harness::Codex, "hooks.json") => Ok(AssetKind::Hook),
         (Harness::Claude, path) if path.starts_with("mcp/") => {
             validate_document_path(path, &["mcp/"], ".json")?;
@@ -202,7 +210,8 @@ fn changes_agent_privileges(harness: Harness, before: Option<&str>, after: &str)
                 .iter()
                 .any(|key| before.get(*key) != after.get(*key)))
         }
-        Harness::Hermes => Ok(false),
+        // Rules and MCP entries have no privilege fields; hooks are not synced.
+        Harness::Hermes | Harness::Antigravity => Ok(false),
     }
 }
 
@@ -931,6 +940,35 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_documents_are_rules_and_remote_mcp_only() {
+        assert_eq!(
+            document_kind(Harness::Antigravity, "rules/style.md").unwrap(),
+            AssetKind::Instructions
+        );
+        assert_eq!(
+            document_kind(Harness::Antigravity, "mcp/research.json").unwrap(),
+            AssetKind::Mcp
+        );
+        for path in [
+            "mcp_config.json",
+            "hooks.json",
+            "settings.json",
+            "GEMINI.md",
+            "mcp_oauth_tokens.json",
+            "rules/../hooks.json",
+            "rules/nested/style.md",
+            "rules/style.txt",
+            "mcp/research.toml",
+            "agents/research.md",
+            "plugins/a@b.toml",
+        ] {
+            assert!(document_kind(Harness::Antigravity, path).is_err(), "{path}");
+        }
+        assert!(!changes_agent_privileges(Harness::Antigravity, None, "# rule").unwrap());
+        assert!(document_kind(Harness::Codex, "rules/style.md").is_err());
+    }
 
     #[test]
     fn document_paths_are_harness_specific_and_portable() {

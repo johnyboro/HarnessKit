@@ -223,7 +223,7 @@ pub(super) fn collect(files: &[FileView]) -> Vec<AgentRules> {
                 Harness::Claude => read_claude(&text, &mut rules).ok()?,
                 Harness::Opencode => read_opencode(&text, &mut rules).ok()?,
                 Harness::Codex => read_codex(&text, &mut rules).ok()?,
-                Harness::Hermes => return None,
+                Harness::Hermes | Harness::Antigravity => return None,
             }
             Some(rules)
         })
@@ -451,6 +451,7 @@ pub(super) fn set(
             write_codex(&text, name, access)?
         }
         Harness::Hermes => anyhow::bail!("Hermes subagents have no rules of their own"),
+        Harness::Antigravity => anyhow::bail!("Antigravity has no custom agents"),
     };
     save(&file, &updated)
 }

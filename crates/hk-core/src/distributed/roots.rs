@@ -32,6 +32,8 @@ pub(super) fn builtin_root(harness: Harness, selector: &str) -> bool {
                 Harness::Codex => "codex_home",
                 Harness::Opencode => "opencode_config_dir",
                 Harness::Hermes => "hermes_home",
+                // No environment variable moves it; only "default" exists.
+                Harness::Antigravity => "default",
             }
 }
 
@@ -65,6 +67,7 @@ impl Library {
             Harness::Codex => &["config.toml"],
             Harness::Opencode => &["opencode.json", "opencode.jsonc"],
             Harness::Hermes => &["config.yaml", "SOUL.md"],
+            Harness::Antigravity => &["mcp_config.json"],
         };
         ensure!(
             markers

@@ -1,6 +1,7 @@
 //! Profile-aware inventory and identities for the distributed library.
 
 mod agent_rules;
+mod antigravity_mcp;
 mod backups;
 mod bindings;
 mod builtin;
@@ -58,6 +59,7 @@ pub enum Harness {
     Codex,
     Opencode,
     Hermes,
+    Antigravity,
 }
 
 impl std::str::FromStr for Harness {
@@ -69,7 +71,8 @@ impl std::str::FromStr for Harness {
             "codex" => Ok(Self::Codex),
             "opencode" => Ok(Self::Opencode),
             "hermes" => Ok(Self::Hermes),
-            _ => anyhow::bail!("Expected claude, codex, opencode, or hermes"),
+            "antigravity" => Ok(Self::Antigravity),
+            _ => anyhow::bail!("Expected claude, codex, opencode, hermes, or antigravity"),
         }
     }
 }
@@ -164,6 +167,27 @@ impl EnvironmentIdentity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_is_a_setup_without_profiles() {
+        assert_eq!(
+            "Antigravity".parse::<Harness>().unwrap(),
+            Harness::Antigravity
+        );
+        assert_eq!(
+            setups::parse_setup("antigravity").unwrap(),
+            (Harness::Antigravity, None)
+        );
+        assert!(setups::parse_setup("antigravity@work").is_err());
+        assert_eq!(
+            setups::setup_id(Harness::Antigravity, "Antigravity"),
+            "antigravity"
+        );
+        assert_eq!(
+            serde_json::to_string(&Harness::Antigravity).unwrap(),
+            "\"antigravity\""
+        );
+    }
 
     #[test]
     fn identity_is_persistent_and_corruption_does_not_replace_it() {

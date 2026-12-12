@@ -170,6 +170,7 @@ export function setupName(id: string): string {
       codex: "Codex",
       opencode: "OpenCode",
       hermes: "Hermes",
+      antigravity: "Antigravity",
     }[harness] ?? harness;
   return profile ? `${base} · ${profile}` : base;
 }

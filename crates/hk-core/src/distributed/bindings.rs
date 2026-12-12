@@ -325,6 +325,7 @@ impl Library {
                                 | "opencode.jsonc"
                                 | "settings.json"
                                 | "hooks.json"
+                                | "mcp_config.json"
                                 | "bindings.json"
                                 | "native-roots.json"
                         ) || name.ends_with(".md")

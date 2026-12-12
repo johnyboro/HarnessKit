@@ -1,4 +1,4 @@
-use super::{Harness, claude_mcp, codex_mcp, hermes_mcp, opencode_mcp};
+use super::{Harness, antigravity_mcp, claude_mcp, codex_mcp, hermes_mcp, opencode_mcp};
 use anyhow::{Result, ensure};
 use std::path::Path;
 
@@ -26,6 +26,7 @@ pub(super) fn normalize(harness: Harness, text: &str, name: &str) -> Result<Stri
         Harness::Codex => codex_mcp::normalize(text, name),
         Harness::Opencode => opencode_mcp::normalize(text, name),
         Harness::Hermes => hermes_mcp::normalize(text, name),
+        Harness::Antigravity => antigravity_mcp::normalize(text, name),
     }
 }
 
@@ -34,6 +35,7 @@ pub(super) enum NativeMcp {
     Codex(codex_mcp::NativeMcp),
     Opencode(opencode_mcp::NativeMcp),
     Hermes(hermes_mcp::NativeMcp),
+    Antigravity(antigravity_mcp::NativeMcp),
 }
 
 impl NativeMcp {
@@ -43,6 +45,9 @@ impl NativeMcp {
             Harness::Codex => Ok(Self::Codex(codex_mcp::NativeMcp::read(root, name)?)),
             Harness::Opencode => Ok(Self::Opencode(opencode_mcp::NativeMcp::read(root, name)?)),
             Harness::Hermes => Ok(Self::Hermes(hermes_mcp::NativeMcp::read(root, name)?)),
+            Harness::Antigravity => Ok(Self::Antigravity(antigravity_mcp::NativeMcp::read(
+                root, name,
+            )?)),
         }
     }
 
@@ -52,6 +57,7 @@ impl NativeMcp {
             Self::Codex(config) => config.content.clone(),
             Self::Opencode(config) => config.content.clone(),
             Self::Hermes(config) => config.content.clone(),
+            Self::Antigravity(config) => config.content.clone(),
         }
     }
 
@@ -61,6 +67,7 @@ impl NativeMcp {
             Self::Codex(config) => config.deploy(name, text),
             Self::Opencode(config) => config.deploy(name, text),
             Self::Hermes(config) => config.deploy(name, text),
+            Self::Antigravity(config) => config.deploy(name, text),
         }
     }
 }

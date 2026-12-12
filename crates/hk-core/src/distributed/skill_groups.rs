@@ -259,6 +259,7 @@ fn target(
         Harness::Codex => (crate::home_dir(), &[".agents", "skills"], true),
         Harness::Opencode => (root.path, &["skills"], false),
         Harness::Hermes => (root.path, &["skills", "local"], false),
+        Harness::Antigravity => (root.path, &["skills"], false),
     };
     Ok(Some(SkillTarget {
         root: dunce::canonicalize(root)?,

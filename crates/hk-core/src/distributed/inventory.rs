@@ -87,6 +87,17 @@ fn discover_roots(
             path,
         )?;
     }
+    // The shared customization root of the App, IDE and CLI. Siblings such as
+    // antigravity-cli (settings, OAuth tokens) and the Gemini CLI files in
+    // ~/.gemini stay outside the root.
+    let antigravity = home.join(".gemini").join("config");
+    add_root(
+        &mut roots,
+        Harness::Antigravity,
+        "default",
+        None,
+        antigravity,
+    )?;
     let default_hermes = home.join(".hermes");
     let selected_hermes = hermes_home.map(|path| match path.parent() {
         Some(parent) if parent.ends_with("profiles") => {
@@ -197,6 +208,7 @@ fn discover_assets(harness: Harness, root: &Path) -> Result<Vec<DiscoveredAsset>
             ],
         ),
         Harness::Hermes => (&[("config.yaml", Config), ("SOUL.md", Instructions)], &[]),
+        Harness::Antigravity => (&[], &[("rules", "md", Instructions)]),
     };
 
     let mut assets = Vec::new();
@@ -377,6 +389,47 @@ mod tests {
             ]
         );
         assert!(roots[0].assets.iter().all(|asset| asset.trackable_document));
+    }
+
+    #[test]
+    fn antigravity_root_is_the_shared_config_and_not_its_siblings() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        for path in [
+            ".gemini/config/mcp_config.json",
+            ".gemini/config/rules/style.md",
+            ".gemini/config/rules/.draft.md",
+            ".gemini/config/rules/notes.txt",
+            ".gemini/config/hooks.json",
+            ".gemini/config/skills/demo/SKILL.md",
+            ".gemini/antigravity-cli/settings.json",
+            ".gemini/antigravity/mcp_oauth_tokens.json",
+            ".gemini/settings.json",
+            ".gemini/GEMINI.md",
+            ".gemini/oauth_creds.json",
+        ] {
+            touch(home, path);
+        }
+        let roots = discover_roots(home, None, None, None, None, None).unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0].selector.harness, Harness::Antigravity);
+        assert_eq!(roots[0].selector.root, "default");
+        assert_eq!(roots[0].path, home.join(".gemini/config"));
+        assert_eq!(
+            roots[0].assets,
+            [DiscoveredAsset {
+                kind: AssetKind::Instructions,
+                relative_path: "rules/style.md".into(),
+                trackable_document: true,
+            }]
+        );
+        // Without the shared config there is no root, even with a CLI install.
+        fs::remove_dir_all(home.join(".gemini/config")).unwrap();
+        assert!(
+            discover_roots(home, None, None, None, None, None)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[cfg(unix)]

@@ -108,6 +108,7 @@ fn harness_name(harness: Harness) -> &'static str {
         Harness::Codex => "codex",
         Harness::Opencode => "opencode",
         Harness::Hermes => "hermes",
+        Harness::Antigravity => "antigravity",
     }
 }
 
@@ -146,6 +147,7 @@ fn library_name(id: &str) -> Result<String> {
         Harness::Codex => "Codex",
         Harness::Opencode => "OpenCode",
         Harness::Hermes => "Hermes",
+        Harness::Antigravity => "Antigravity",
     };
     Ok(match profile {
         Some(profile) => format!("{base} · {profile}"),
