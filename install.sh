@@ -3,11 +3,15 @@
 # latest `hk` binary to ~/.local/bin. Re-run to update to the latest version.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/RealZST/HarnessKit/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/johnyboro/HarnessKit/distributed-harnesskit/install.sh | sh
+#
+# Releases come from johnyboro/HarnessKit. To use another repository, set
+# HK_REPO=owner/name (a public repository). The choice is remembered,
+# so `hk update` keeps using it.
 
 set -e
 
-REPO="RealZST/HarnessKit"
+REPO="${HK_REPO:-johnyboro/HarnessKit}"
 INSTALL_DIR="$HOME/.local/bin"
 
 # Detect OS and architecture
@@ -36,7 +40,9 @@ case "$OS" in
 esac
 
 # Get latest release tag
-TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | head -1 | sed 's/.*: "//;s/".*//')
+AUTH=""
+[ -n "${GH_TOKEN:-}" ] && AUTH="Authorization: Bearer $GH_TOKEN"
+TAG=$(curl -fsSL ${AUTH:+-H "$AUTH"} "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | head -1 | sed 's/.*: "//;s/".*//')
 if [ -z "$TAG" ]; then
   echo "Error: failed to fetch latest release"
   exit 1
@@ -52,6 +58,11 @@ curl -fsSL "$URL" -o "$INSTALL_DIR/hk"
 chmod +x "$INSTALL_DIR/hk"
 
 echo "Installed hk to $INSTALL_DIR/hk"
+
+# Remember a non-default source for `hk update`.
+if [ -n "${HK_REPO:-}" ]; then
+  "$INSTALL_DIR/hk" update --check --repo "$HK_REPO" --save >/dev/null 2>&1 || true
+fi
 
 # Ensure ~/.local/bin is in PATH by adding to shell config
 add_to_path() {

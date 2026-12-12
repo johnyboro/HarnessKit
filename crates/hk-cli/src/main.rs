@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 mod grouping;
+mod update;
 use grouping::{ExtensionGroup, build_groups};
 
 #[derive(Parser)]
@@ -98,6 +99,18 @@ enum Commands {
         /// Scope the extension is in: `global`, a project's name or its path
         #[arg(long)]
         scope: Option<String>,
+    },
+    /// Replace this program with the newest release
+    Update {
+        /// Only say whether a newer release exists
+        #[arg(long)]
+        check: bool,
+        /// Take releases from this GitHub repository (owner/name) this time
+        #[arg(long)]
+        repo: Option<String>,
+        /// Remember --repo for later updates
+        #[arg(long)]
+        save: bool,
     },
     /// Start the web UI server
     Serve {
@@ -302,6 +315,10 @@ enum DocumentSide {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+
+    if let Commands::Update { check, repo, save } = cli.command {
+        return update::run(&hk_data_dir(), check, repo, save);
+    }
 
     if let Commands::Serve {
         port,
@@ -681,7 +698,10 @@ fn main() -> Result<()> {
             scope.as_deref(),
             false,
         ),
-        Commands::Serve { .. } | Commands::Environment { .. } | Commands::Library { .. } => {
+        Commands::Serve { .. }
+        | Commands::Update { .. }
+        | Commands::Environment { .. }
+        | Commands::Library { .. } => {
             unreachable!("handled above")
         }
     }
