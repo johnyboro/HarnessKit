@@ -107,7 +107,9 @@ describe("web-update-store", () => {
       available: false,
     });
     await store.getState().install();
-    expect(transport).toHaveBeenLastCalledWith("install_update");
+    expect(transport).toHaveBeenLastCalledWith("install_update", {
+      tag: "hk-2",
+    });
     expect(store.getState().installed).toBe("hk-2");
     expect(store.getState().available).toBeNull();
   });

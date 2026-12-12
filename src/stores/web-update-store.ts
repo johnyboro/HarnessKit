@@ -99,7 +99,11 @@ export const useWebUpdateStore = create<WebUpdateState>((set, get) => {
       if (get().installing) return false;
       set({ installing: true });
       try {
-        const done = await transport<Check>("install_update");
+        const seen = get().available?.version;
+        const done = await transport<Check>(
+          "install_update",
+          seen ? { tag: seen } : undefined,
+        );
         set({ installed: done.tag, available: null, showDialog: false });
         return true;
       } finally {
