@@ -51,6 +51,36 @@ describe("web-update-store", () => {
     expect(store.getState().available).toBeNull();
   });
 
+  it("says so when the check fails, rather than that nothing is new", async () => {
+    transport.mockRejectedValue(
+      JSON.stringify({ kind: "Network", message: "rate limited" }),
+    );
+    const store = await load();
+    await store.getState().checkForUpdate();
+    expect(store.getState().error).toBe("rate limited");
+
+    transport.mockResolvedValue({ tag: "hk-1", notes: "", available: false });
+    await store.getState().checkForUpdate();
+    expect(store.getState().error).toBeNull();
+  });
+
+  it("checks again after one already on its way when forced", async () => {
+    let finish!: (value: unknown) => void;
+    transport.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    transport.mockResolvedValueOnce({
+      tag: "hk-3",
+      notes: "",
+      available: true,
+    });
+    const store = await load();
+    const first = store.getState().checkForUpdate();
+    const forced = store.getState().checkForUpdate(true);
+    finish({ tag: "hk-1", notes: "", available: false });
+    await Promise.all([first, forced]);
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(store.getState().available?.version).toBe("hk-3");
+  });
+
   it("remembers a dismissed release", async () => {
     transport.mockResolvedValue({ tag: "hk-2", notes: "", available: true });
     const store = await load();

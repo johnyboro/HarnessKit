@@ -59,7 +59,8 @@ export function StatusChip({
   on?: string;
 }) {
   const { t } = useTranslation("environments");
-  const report = useSyncStore((s) => s.report);
+  // Only the name matters, so the chip is not drawn again for every new report.
+  const here = useSyncStore((s) => thisMachine(s.report));
   // "Here" means nothing while several machines are on screen, so name it.
   const machine = on
     ? on
@@ -67,7 +68,7 @@ export function StatusChip({
       ? where.all
         ? t("share.allMachines")
         : where.names.join(", ")
-      : (thisMachine(report) ?? t("share.thisComputer"));
+      : (here ?? t("share.thisComputer"));
   let label: string =
     everywhere() && (status === "local" || status === "new")
       ? t("share.notShared")

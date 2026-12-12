@@ -227,18 +227,22 @@ async function forgetEverywhere(deleted: Extension[], left: Extension[]) {
   }
 }
 
+const leavingCount = new Map<string, number>();
+
 /** Delete files, then forget them, without offering a half done delete as a
  *  decision in between. */
 async function whileLeaving<T>(items: Extension[], work: () => Promise<T>) {
   if (getEnvironmentTarget() !== ALL_TARGET) return work();
   const keys = items.flatMap((e) => itemKeys(e.kind, e.name, e.agents));
   const mark = (add: boolean) => {
-    const leaving = new Set(useSyncStore.getState().leaving);
+    // Counted, so one delete finishing does not release a key another is
+    // still deleting.
     for (const key of keys) {
-      if (add) leaving.add(key);
-      else leaving.delete(key);
+      const count = (leavingCount.get(key) ?? 0) + (add ? 1 : -1);
+      if (count > 0) leavingCount.set(key, count);
+      else leavingCount.delete(key);
     }
-    useSyncStore.setState({ leaving });
+    useSyncStore.setState({ leaving: new Set(leavingCount.keys()) });
   };
   mark(true);
   try {

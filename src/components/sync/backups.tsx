@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Backup, setupName } from "@/lib/sync";
 import { everywhere, useSyncStore } from "@/stores/sync-store";
@@ -72,7 +72,16 @@ export function Backups() {
   const backups = useSyncStore((s) => s.report?.backups);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState<string>();
-  const skills = bySkill(backups ?? []);
+  const skills = useMemo(() => bySkill(backups ?? []), [backups]);
+  /** Busy while `work` runs, and not stuck if it fails. */
+  const working = async (id: string, work: () => Promise<void>) => {
+    setBusy(id);
+    try {
+      await work();
+    } finally {
+      setBusy(undefined);
+    }
+  };
   return (
     <section className="space-y-2">
       <h2 className="text-lg font-semibold">{t("backups.title")}</h2>
@@ -109,12 +118,12 @@ export function Backups() {
                       )
                     )
                       return;
-                    setBusy(newest.key);
-                    await clear(
-                      (backups ?? []).filter((b) => b.key === newest.key),
-                      false,
+                    await working(newest.key, () =>
+                      clear(
+                        (backups ?? []).filter((b) => b.key === newest.key),
+                        false,
+                      ),
                     );
-                    setBusy(undefined);
                   }}
                 >
                   {t("backups.delete")}
@@ -130,9 +139,7 @@ export function Backups() {
                       )
                     )
                       return;
-                    setBusy(newest.key);
-                    await restore(copies);
-                    setBusy(undefined);
+                    await working(newest.key, () => restore(copies));
                   }}
                 >
                   {busy === newest.key
@@ -159,9 +166,7 @@ export function Backups() {
             disabled={!!busy}
             onClick={async () => {
               if (!window.confirm(t("backups.confirmClear"))) return;
-              setBusy("all");
-              await clear(backups ?? [], true);
-              setBusy(undefined);
+              await working("all", () => clear(backups ?? [], true));
             }}
           >
             {busy === "all" ? t("backups.clearing") : t("backups.clear")}

@@ -156,7 +156,9 @@ function UpdateSource() {
       setRepo(next.repo);
       setSaved(next.repo);
       toast.success(t("update.sourceSaved", { repo: next.repo }));
-      useWebUpdateStore.getState().checkForUpdate(true);
+      await useWebUpdateStore.getState().checkForUpdate(true);
+      const { error } = useWebUpdateStore.getState();
+      if (error) toast.error(t("update.checkFailed", { reason: error }));
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
     }
@@ -204,7 +206,10 @@ function WebUpdateSection() {
 
   const handleCheck = async () => {
     await checkForUpdate(true);
-    if (!useWebUpdateStore.getState().available) {
+    const { available, error } = useWebUpdateStore.getState();
+    if (error) {
+      toast.error(t("update.checkFailed", { reason: error }));
+    } else if (!available) {
       toast.success(t("update.upToDate"));
     }
   };
@@ -221,7 +226,7 @@ function WebUpdateSection() {
             className="flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 text-xs text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
           >
             <Download size={12} />
-            {t("update.updateTo", { version: available.version })}
+            {t("update.updateToRelease", { version: available.version })}
           </button>
         ) : (
           <button

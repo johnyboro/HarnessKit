@@ -210,5 +210,14 @@
     "confirmClear": "Delete all backups? Skills that are installed are not touched. This can't be undone.",
     "showAll": "Show all {{count}}",
     "showFewer": "Show fewer"
+  },
+  "errors": {
+    "notReached": "not reached",
+    "gone": "{{name}} is no longer there",
+    "unreachable": "Unreachable",
+    "singleEnvironment": "Select a single environment to make changes. Changes are not applied to all environments at once.",
+    "noResponse": "No environment responded",
+    "someUnreachable": "Could not reach {{names}}.",
+    "appliedAndFailed": "Applied on {{ok}}, failed on {{failed}}."
   }
 }

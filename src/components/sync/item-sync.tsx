@@ -7,7 +7,7 @@ import {
   type SyncReport,
   setupName,
 } from "@/lib/sync";
-import { useSyncStore } from "@/stores/sync-store";
+import { everywhere, useSyncStore } from "@/stores/sync-store";
 import { button, ModeSelect, primary, StatusChip } from "./controls";
 
 const isTracked = (item: SyncItem | Candidate): item is SyncItem =>
@@ -72,7 +72,10 @@ export function ItemSync({ item }: { item: SyncItem | Candidate }) {
     if (!isTracked(item)) {
       return item.status === "deleted_elsewhere" ? (
         <>
-          {action("delete", t("share.deleteHere"))}
+          {action(
+            "delete",
+            everywhere() ? t("share.deleteEverywhere") : t("share.deleteHere"),
+          )}
           {action("track", t("share.keepShared"), true)}
         </>
       ) : (

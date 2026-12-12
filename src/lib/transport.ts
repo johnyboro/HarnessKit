@@ -4,6 +4,8 @@
  * In Tauri: uses IPC invoke(). In browser: uses HTTP POST to /api/{command}.
  */
 
+import i18n from "@/lib/i18n";
+import { toast } from "@/stores/toast-store";
 import {
   type EnvironmentResult,
   isMergeable,
@@ -92,6 +94,58 @@ function routeByIds(
   return null;
 }
 
+type Asked = { id: string; name: string; node?: string };
+
+/** How long the machines and this one's name are kept between merged reads. */
+const NODES_TTL_MS = 5_000;
+let nodesCache: { at: number; asked: Promise<Asked[]> } | undefined;
+
+/** Forget the machines, after one was added or removed. */
+export function forgetNodes(): void {
+  nodesCache = undefined;
+}
+
+/** This machine and every registered one: a merged page asks for them often. */
+function everyMachine(): Promise<Asked[]> {
+  if (nodesCache && Date.now() - nodesCache.at < NODES_TTL_MS) {
+    return nodesCache.asked;
+  }
+  const asked = Promise.all([
+    httpInvoke<{ id: string; name: string }[]>("list_nodes", {}),
+    httpInvoke<{ node_name: string }>("server_info", {}),
+  ]).then(([nodes, self]): Asked[] => [
+    { id: "local", name: self.node_name },
+    ...nodes.map((n) => ({ id: n.id, name: n.name, node: n.id })),
+  ]);
+  const entry = { at: Date.now(), asked };
+  nodesCache = entry;
+  // A failed lookup is not kept.
+  asked.catch(() => {
+    if (nodesCache === entry) nodesCache = undefined;
+  });
+  return asked;
+}
+
+/** The machines last reported unreachable, so each is said once. */
+let reportedMissing = "";
+
+function reportUnreachable(results: EnvironmentResult<unknown>[]) {
+  const names = results
+    .filter((r) => r.value === undefined)
+    .map((r) => r.name)
+    .sort();
+  const key = names.join("\u0000");
+  if (key === reportedMissing) return;
+  reportedMissing = key;
+  if (names.length) {
+    toast.warning(
+      i18n.t("environments:errors.someUnreachable", {
+        names: names.join(", "),
+      }),
+    );
+  }
+}
+
 /** Run a command on every registered environment (and this one) and merge. */
 async function allEnvironments<T>(
   command: string,
@@ -145,19 +199,10 @@ async function allEnvironments<T>(
     if (READ_COMMAND.test(command)) return httpInvoke<T>(command, args);
     throw JSON.stringify({
       kind: "Validation",
-      message:
-        "Select a single environment to make changes. Changes are not applied to all environments at once.",
+      message: i18n.t("environments:errors.singleEnvironment"),
     });
   }
-  const nodes = await httpInvoke<{ id: string; name: string }[]>(
-    "list_nodes",
-    {},
-  );
-  const self = await httpInvoke<{ node_name: string }>("server_info", {});
-  const asked: { id: string; name: string; node?: string }[] = [
-    { id: "local", name: self.node_name },
-    ...nodes.map((n) => ({ id: n.id, name: n.name, node: n.id })),
-  ];
+  const asked = await everyMachine();
   const results: EnvironmentResult<unknown>[] = await Promise.all(
     asked.map(async (entry) => {
       try {
@@ -176,8 +221,9 @@ async function allEnvironments<T>(
     }),
   );
   if (results.every((r) => r.value === undefined)) {
-    throw results[0]?.error ?? "No environment responded";
+    throw results[0]?.error ?? i18n.t("environments:errors.noResponse");
   }
+  reportUnreachable(results);
   return mergeResults(command, results) as T;
 }
 

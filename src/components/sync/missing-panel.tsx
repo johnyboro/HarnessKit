@@ -1,7 +1,8 @@
 import { AlertTriangle } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LOCAL_TARGET, setEnvironmentTarget } from "@/lib/environment-target";
+import i18n from "@/lib/i18n";
 import { type Missing, missing } from "@/lib/missing";
 import { setupName } from "@/lib/sync";
 import { invokeOn } from "@/lib/transport";
@@ -21,7 +22,8 @@ async function copyServer(entry: Missing, from: string, to: string) {
       e.scope.type === "global" &&
       e.agents.includes(from),
   );
-  if (!server) throw new Error(`${entry.name} is no longer there`);
+  if (!server)
+    throw new Error(i18n.t("environments:errors.gone", { name: entry.name }));
   await invokeOn(entry.env, "install_to_agent", {
     extensionId: server.id,
     targetAgent: to,
@@ -44,15 +46,21 @@ export function MissingPanel({ setupId }: { setupId: string }) {
   const act = useSyncStore((s) => s.act);
   const reload = useSyncStore((s) => s.loadOverview);
   const [busy, setBusy] = useState<string>();
-  const [error, setError] = useState<string>();
-  const entries = missing(machines, setupId);
+  const [error, setError] = useState<string | undefined>();
+  const entries = useMemo(
+    () => missing(machines, setupId),
+    [machines, setupId],
+  );
   if (entries.length === 0) return null;
 
   const run = async (id: string, work: () => Promise<unknown>) => {
     setBusy(id);
     setError(undefined);
     try {
-      await work();
+      // `act` says it failed by answering false; the reason is in the store.
+      if ((await work()) === false) {
+        setError(useSyncStore.getState().error);
+      }
     } catch (failure) {
       setError(failureMessage(failure));
     } finally {

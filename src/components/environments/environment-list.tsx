@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { getEnvironmentTarget, LOCAL_TARGET } from "@/lib/environment-target";
 import { useServerInfo } from "@/lib/use-server-info";
 import { useEnvironmentStore } from "@/stores/environment-store";
+import { failureMessage } from "@/stores/sync-store";
+import { toast } from "@/stores/toast-store";
 
 const field =
   "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary";
@@ -44,7 +46,7 @@ function AddEnvironment({ onDone }: { onDone: () => void }) {
           });
           onDone();
         } catch (failure) {
-          setError(readMessage(failure));
+          setError(failureMessage(failure));
         } finally {
           setBusy(false);
         }
@@ -102,16 +104,6 @@ function AddEnvironment({ onDone }: { onDone: () => void }) {
   );
 }
 
-function readMessage(failure: unknown): string {
-  const text = String(failure);
-  try {
-    const parsed = JSON.parse(text) as { message?: string };
-    return parsed.message ?? text;
-  } catch {
-    return text;
-  }
-}
-
 export function EnvironmentList() {
   const { t } = useTranslation("environments");
   const nodes = useEnvironmentStore((s) => s.nodes);
@@ -125,7 +117,9 @@ export function EnvironmentList() {
   const target = getEnvironmentTarget();
 
   useEffect(() => {
-    void load().then(() => checkStatus());
+    load()
+      .then(() => checkStatus())
+      .catch((failure) => toast.error(failureMessage(failure)));
   }, [load, checkStatus]);
 
   return (
@@ -199,7 +193,9 @@ export function EnvironmentList() {
                 if (
                   window.confirm(t("nodes.confirmRemove", { name: node.name }))
                 )
-                  void remove(node.id);
+                  remove(node.id).catch((failure) =>
+                    toast.error(failureMessage(failure)),
+                  );
               }}
               className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >

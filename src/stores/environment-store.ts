@@ -4,7 +4,8 @@ import {
   LOCAL_TARGET,
   setEnvironmentTarget,
 } from "@/lib/environment-target";
-import { transport } from "@/lib/transport";
+import i18n from "@/lib/i18n";
+import { forgetNodes, transport } from "@/lib/transport";
 
 export interface EnvironmentNode {
   id: string;
@@ -67,7 +68,7 @@ export const useEnvironmentStore = create<EnvironmentState>((set, get) => ({
             id: n.id,
             online: false,
             reported_name: null,
-            error: "Unreachable",
+            error: i18n.t("environments:errors.unreachable"),
           }),
         ),
       ),
@@ -76,11 +77,13 @@ export const useEnvironmentStore = create<EnvironmentState>((set, get) => ({
   },
   add: async (node) => {
     await transport("add_node", node);
+    forgetNodes();
     await get().load();
     await get().checkStatus();
   },
   remove: async (id) => {
     await transport("remove_node", { id });
+    forgetNodes();
     await get().load();
   },
   select: (target) => {
