@@ -43,6 +43,30 @@ async function restore(copies: Backup[]) {
   }
 }
 
+/** Throw away copies, on each machine that holds them. */
+async function clear(copies: Backup[], everything: boolean) {
+  const { act, send } = useSyncStore.getState();
+  if (!everywhere()) {
+    await send({
+      kind: "clear_backups",
+      ids: everything ? null : copies.map((c) => c.id),
+    });
+    return;
+  }
+  const machines = [...new Set(copies.map((c) => c.env ?? "local"))];
+  await act(
+    machines.map((env) => ({
+      env,
+      request: {
+        kind: "clear_backups",
+        ids: everything
+          ? null
+          : copies.filter((c) => (c.env ?? "local") === env).map((c) => c.id),
+      },
+    })),
+  );
+}
+
 export function Backups() {
   const { t, i18n } = useTranslation("environments");
   const backups = useSyncStore((s) => s.report?.backups);
@@ -81,6 +105,27 @@ export function Backups() {
                   onClick={async () => {
                     if (
                       !window.confirm(
+                        t("backups.confirmDelete", { name: newest.name }),
+                      )
+                    )
+                      return;
+                    setBusy(newest.key);
+                    await clear(
+                      (backups ?? []).filter((b) => b.key === newest.key),
+                      false,
+                    );
+                    setBusy(undefined);
+                  }}
+                >
+                  {t("backups.delete")}
+                </button>
+                <button
+                  type="button"
+                  className={button}
+                  disabled={!!busy}
+                  onClick={async () => {
+                    if (
+                      !window.confirm(
                         t("backups.confirm", { name: newest.name }),
                       )
                     )
@@ -99,13 +144,30 @@ export function Backups() {
           })}
         </ul>
       )}
-      {skills.length > SHOWN && (
-        <button type="button" className={button} onClick={() => setAll(!all)}>
-          {all
-            ? t("backups.showFewer")
-            : t("backups.showAll", { count: skills.length })}
-        </button>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {skills.length > SHOWN && (
+          <button type="button" className={button} onClick={() => setAll(!all)}>
+            {all
+              ? t("backups.showFewer")
+              : t("backups.showAll", { count: skills.length })}
+          </button>
+        )}
+        {skills.length > 0 && (
+          <button
+            type="button"
+            className={button}
+            disabled={!!busy}
+            onClick={async () => {
+              if (!window.confirm(t("backups.confirmClear"))) return;
+              setBusy("all");
+              await clear(backups ?? [], true);
+              setBusy(undefined);
+            }}
+          >
+            {busy === "all" ? t("backups.clearing") : t("backups.clear")}
+          </button>
+        )}
+      </div>
     </section>
   );
 }

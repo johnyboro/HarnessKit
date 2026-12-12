@@ -196,11 +196,16 @@
   },
   "backups": {
     "title": "Backups",
-    "help": "Skills are copied here before they are removed or replaced.",
+    "help": "Skills are copied here before they are removed or replaced. Copies older than 90 days are deleted automatically.",
     "none": "Nothing has been removed or replaced.",
     "restore": "Restore",
     "restoring": "Restoring…",
     "confirm": "Restore {{name}}? Anything there now is backed up first.",
+    "delete": "Delete",
+    "confirmDelete": "Delete every backup of {{name}}? This can't be undone.",
+    "clear": "Clear all backups",
+    "clearing": "Clearing…",
+    "confirmClear": "Delete all backups? Skills that are installed are not touched. This can't be undone.",
     "showAll": "Show all {{count}}",
     "showFewer": "Show fewer"
   }

@@ -162,6 +162,11 @@ pub enum ItemRequest {
     Restore {
         id: String,
     },
+    /// Throw away backups here: the named ones, or every one.
+    ClearBackups {
+        #[serde(default)]
+        ids: Option<Vec<String>>,
+    },
     /// Allow or block a skill or MCP server for one agent file.
     SetAccess {
         setup: String,
@@ -1399,6 +1404,9 @@ impl Library {
                     }
                 }
                 ItemRequest::Restore { id } => cycle.restore(&id)?,
+                ItemRequest::ClearBackups { ids } => {
+                    super::backups::clear(cycle.library.data_dir(), ids.as_deref())?;
+                }
                 ItemRequest::SetEnabled { key, enabled } => cycle.set_enabled(&key, enabled)?,
                 ItemRequest::SetProfileExtension {
                     setup,

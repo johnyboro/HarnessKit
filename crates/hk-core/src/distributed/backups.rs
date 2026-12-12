@@ -98,6 +98,7 @@ pub fn save(data_dir: &Path, agent: &str, name: &str, path: &Path) -> Result<()>
     let id = format!("{safe}.{stamp}");
     let folder = data_dir.join(FOLDER);
     copy(path, &folder.join(&id))?;
+    prune(data_dir);
     let note = Note {
         key: format!("skill/{agent}/{name}"),
         path: path.to_owned(),
@@ -149,6 +150,54 @@ pub fn list(data_dir: &Path) -> Vec<Backup> {
     found.sort_by(|a, b| b.created.cmp(&a.created));
     found.truncate(LISTED);
     found
+}
+
+/// Throw away the named backups, or all of them.
+pub fn clear(data_dir: &Path, ids: Option<&[String]>) -> Result<()> {
+    let folder = data_dir.join(FOLDER);
+    let Ok(entries) = fs::read_dir(&folder) else {
+        return Ok(());
+    };
+    let found: Vec<String> = match ids {
+        Some(ids) => ids.to_vec(),
+        None => entries
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|name| !name.ends_with(".json"))
+            .collect(),
+    };
+    for id in found {
+        ensure!(
+            !id.is_empty() && !id.contains(['/', '\\']) && id != "..",
+            "Unrecognized backup"
+        );
+        let copy = folder.join(&id);
+        if fs::symlink_metadata(&copy).is_ok_and(|m| m.is_dir()) {
+            fs::remove_dir_all(&copy)?;
+        } else if copy.exists() {
+            fs::remove_file(&copy)?;
+        }
+        let _ = fs::remove_file(folder.join(format!("{id}.json")));
+    }
+    Ok(())
+}
+
+/// Backups older than this are thrown away when a new one is made.
+const KEPT_DAYS: i64 = 90;
+
+fn prune(data_dir: &Path) {
+    let old = chrono::Utc::now() - chrono::Duration::days(KEPT_DAYS);
+    let stale: Vec<String> = fs::read_dir(data_dir.join(FOLDER))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|id| !id.ends_with(".json"))
+        .filter(|id| {
+            created(id)
+                .and_then(|c| chrono::DateTime::parse_from_rfc3339(&c).ok())
+                .is_some_and(|c| c < old)
+        })
+        .collect();
+    let _ = clear(data_dir, Some(&stale));
 }
 
 /// Put a copy back where it was, keeping what is there now as another backup.
@@ -207,5 +256,10 @@ mod tests {
         restore(home.path(), &saved[0].id).unwrap();
         assert_eq!(list(home.path()).len(), 2);
         assert!(restore(home.path(), "../demo").is_err());
+
+        clear(home.path(), Some(&[list(home.path())[0].id.clone()])).unwrap();
+        assert_eq!(list(home.path()).len(), 1);
+        clear(home.path(), None).unwrap();
+        assert!(list(home.path()).is_empty());
     }
 }
