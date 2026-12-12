@@ -48,6 +48,17 @@ fn fingerprint(dir: &Path, paths: &[PathBuf]) -> Option<String> {
     Some(format!("{:x}", hasher.finalize()))
 }
 
+/// Whether the harness itself provides the skill at `dir`, in a folder it
+/// writes and refreshes on its own: Claude's account skills (`skills/synced`)
+/// and the skills Codex ships (`skills/.system`). Nobody edits these in place,
+/// so they are treated like an untouched Hermes bundled skill.
+pub(super) fn provided(dir: &Path) -> bool {
+    let parts: Vec<_> = dir.components().map(|part| part.as_os_str()).collect();
+    parts
+        .windows(2)
+        .any(|pair| pair[0] == "skills" && (pair[1] == "synced" || pair[1] == ".system"))
+}
+
 /// Whether the skill at `dir` still matches `original`.
 pub(super) fn state(dir: &Path, original: &str) -> &'static str {
     let mut paths = Vec::new();
@@ -67,6 +78,14 @@ pub(super) fn state(dir: &Path, original: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skills_a_harness_writes_itself_are_recognised() {
+        assert!(provided(Path::new("/h/.claude/skills/synced/abc/pdf")));
+        assert!(provided(Path::new("/h/.codex/skills/.system/imagegen")));
+        assert!(!provided(Path::new("/h/.claude/skills/pdf")));
+        assert!(!provided(Path::new("/h/.codex/skills/unslop")));
+    }
 
     #[test]
     fn tells_an_untouched_bundled_skill_from_an_edited_one() {

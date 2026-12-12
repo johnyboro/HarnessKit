@@ -424,10 +424,13 @@ fn installed(host: &Host<'_>) -> Result<BTreeMap<String, Installed>> {
         }
         for agent in &row.agents {
             if valid_part(agent) {
-                let builtin = dir
-                    .as_deref()
-                    .filter(|_| agent == "hermes")
-                    .and_then(|dir| builtin_state(&mut manifests, &hermes, &row.name, dir));
+                let builtin = dir.as_deref().and_then(|dir| {
+                    if agent == "hermes" {
+                        builtin_state(&mut manifests, &hermes, &row.name, dir)
+                    } else {
+                        builtin::provided(dir).then_some(builtin::UNCHANGED)
+                    }
+                });
                 found
                     .entry(format!("{kind}/{agent}/{}", row.name))
                     .or_insert_with(|| entry(builtin));
