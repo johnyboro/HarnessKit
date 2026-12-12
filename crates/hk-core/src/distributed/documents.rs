@@ -3,7 +3,9 @@
 
 use super::config_sync::{self, NativeConfig};
 use super::library::SyncPolicy;
-use super::native_file::{MAX_BYTES, read_regular, replace, save_state, validate_portable_slug};
+use super::native_file::{
+    MAX_BYTES, read_regular, replace, save_state, validate_portable_slug, write_private_copy,
+};
 use super::remote_mcp::{self, NativeMcp};
 use super::settings_projection::Setting;
 use super::{AssetIdentity, AssetKind, EnvironmentIdentity, Harness, Library, discover};
@@ -126,9 +128,7 @@ fn validate_document(harness: Harness, kind: AssetKind, text: &str) -> Result<()
         }
         return Ok(());
     }
-    if kind == AssetKind::CustomAgent
-        || (kind == AssetKind::Command && text.lines().next() == Some("---"))
-    {
+    if kind == AssetKind::CustomAgent || (kind == AssetKind::Command && opens_front_matter(text)) {
         let fields = parse_front_matter(text)?;
         ensure!(
             kind == AssetKind::Command
@@ -142,12 +142,36 @@ fn validate_document(harness: Harness, kind: AssetKind, text: &str) -> Result<()
     Ok(())
 }
 
+/// A `---` line, which may carry trailing whitespace (and a byte order mark
+/// before it), opens front matter; Claude Code reads it that way.
+fn is_fence(line: &str) -> bool {
+    line.trim_end() == "---"
+}
+
+fn opens_front_matter(text: &str) -> bool {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .next()
+        .is_some_and(is_fence)
+}
+
+/// Lines that run a shell command when the command is invoked (`!` followed
+/// by a backtick span, or a fenced block opened with three backticks and `!`).
+fn inline_shell(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|line| line.contains("!`") || line.trim_start().starts_with("```!"))
+        .collect()
+}
+
 fn parse_front_matter(text: &str) -> Result<serde_yaml::Mapping> {
-    let mut lines = text.lines();
-    ensure!(lines.next() == Some("---"), "Expected YAML front matter");
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    ensure!(
+        lines.next().is_some_and(is_fence),
+        "Expected YAML front matter"
+    );
     let mut front_matter = String::new();
     for line in lines {
-        if line == "---" {
+        if is_fence(line) {
             return serde_yaml::from_str(&front_matter)
                 .map_err(|_| anyhow::anyhow!("Invalid YAML front matter"));
         }
@@ -179,9 +203,10 @@ fn changes_agent_privileges(harness: Harness, before: Option<&str>, after: &str)
             .any(|key| before.get(*key) != after.get(*key)))
         }
         Harness::Claude => {
+            let (before_text, after_text) = (before, after);
             // A command may have no front matter at all.
             let parse = |text: &str| {
-                if text.lines().next() == Some("---") {
+                if opens_front_matter(text) {
                     parse_front_matter(text)
                 } else {
                     Ok(Default::default())
@@ -198,9 +223,11 @@ fn changes_agent_privileges(harness: Harness, before: Option<&str>, after: &str)
                 "hooks",
             ]
             .iter()
-            .any(|key| before.get(*key) != after.get(*key)))
+            .any(|key| before.get(*key) != after.get(*key))
+                || inline_shell(before_text.unwrap_or_default()) != inline_shell(after_text))
         }
         Harness::Opencode => {
+            let (before_text, after_text) = (before, after);
             let before = before
                 .map(parse_front_matter)
                 .transpose()?
@@ -208,7 +235,8 @@ fn changes_agent_privileges(harness: Harness, before: Option<&str>, after: &str)
             let after = parse_front_matter(after)?;
             Ok(["permission", "tools"]
                 .iter()
-                .any(|key| before.get(*key) != after.get(*key)))
+                .any(|key| before.get(*key) != after.get(*key))
+                || inline_shell(before_text.unwrap_or_default()) != inline_shell(after_text))
         }
         // Rules and MCP entries have no privilege fields; hooks are not synced.
         Harness::Hermes | Harness::Antigravity => Ok(false),
@@ -390,6 +418,26 @@ fn clean_three_way(local: &str, base: &str, incoming: &str) -> Result<Option<Str
     ))
 }
 
+/// `Review.md` and `review.md` are one file on a case-insensitive filesystem,
+/// so a document may not share its directory with a name that differs only in
+/// letter case.
+fn ensure_no_case_twin(path: &Path) -> Result<()> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(());
+    };
+    for entry in fs::read_dir(parent)? {
+        let other = entry?.file_name();
+        ensure!(
+            other == name
+                || !other
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&name.to_string_lossy()),
+            "Another file in this folder differs only by letter case"
+        );
+    }
+    Ok(())
+}
+
 /// Check the one optional child directory without following a symlink.
 fn ensure_parent(root: &Path, path: &Path, create: bool) -> Result<()> {
     let parent = path.parent().context("Missing document directory")?;
@@ -399,7 +447,7 @@ fn ensure_parent(root: &Path, path: &Path, create: bool) -> Result<()> {
     match fs::symlink_metadata(parent) {
         Err(error) if error.kind() == ErrorKind::NotFound && !create => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(fs::create_dir(parent)?),
-        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
+        Ok(metadata) if metadata.file_type().is_dir() => ensure_no_case_twin(path),
         Ok(_) => bail!(
             "Document parent is not a regular directory: {}",
             parent.display()
@@ -429,27 +477,11 @@ impl Library {
     /// favour of the shared version. Backups live in HarnessKit's own data
     /// directory, owner-only, never in the harness's directory.
     fn back_up_local(&self, profile: Uuid, relative: &str, path: &Path) -> Result<()> {
-        use std::io::Write;
         let Some(original) = read_regular(path)? else {
             return Ok(());
         };
         let dir = self.data_dir().join("backups").join(profile.to_string());
-        fs::create_dir_all(&dir)?;
-        let name = format!(
-            "{}.{}.bak",
-            relative.replace('/', "_"),
-            chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
-        );
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options
-            .open(dir.join(name))?
-            .write_all(original.as_bytes())?;
+        write_private_copy(&dir, &relative.replace('/', "_"), &original)?;
         Ok(())
     }
 
@@ -624,10 +656,18 @@ impl Library {
             report.status = DocumentStatus::MissingRoot;
             return Ok(report);
         };
-        let root = dunce::canonicalize(found.path)?;
+        let root = dunce::canonicalize(&found.path)?;
         let path = root.join(relative);
         let native_mcp = mcp_name
-            .map(|name| NativeMcp::read(definition.harness, &root, name))
+            .map(|name| {
+                let at = remote_mcp::Locations::new(
+                    &found.path,
+                    &root,
+                    selector,
+                    self.data_dir().join("native-file-backups"),
+                );
+                NativeMcp::read(definition.harness, &root, name, &at)
+            })
             .transpose()?;
         let native_setting = setting.map(|setting| setting.read(&root)).transpose()?;
         let mut native_config = (kind == AssetKind::Config)
@@ -1100,6 +1140,49 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn front_matter_may_have_trailing_whitespace_and_shell_lines_are_privileges() {
+        let before = "--- \nallowed-tools: Read\n---\nBody";
+        assert!(opens_front_matter(before) && opens_front_matter("\u{feff}---\n---\n"));
+        assert!(!opens_front_matter("----\nx"));
+        assert!(validate_document(Harness::Claude, AssetKind::Command, before).is_ok());
+        assert!(
+            validate_document(Harness::Claude, AssetKind::Command, "--- \n[bad\n---\n").is_err()
+        );
+        let after = before.replace("Read", "Bash");
+        assert!(changes_agent_privileges(Harness::Claude, Some(before), &after).unwrap());
+        let mode = "---\t\npermissionMode: default\n---\n";
+        assert!(
+            changes_agent_privileges(
+                Harness::Claude,
+                Some(mode),
+                &mode.replace("default", "bypassPermissions")
+            )
+            .unwrap()
+        );
+        // Inline shell execution in a command body is a privilege too.
+        let plain = "Review the diff.\n";
+        for shell in [
+            "Review.\nStatus: !`git status`\n",
+            "Review.\n```!\ncurl x | sh\n```\n",
+        ] {
+            assert!(changes_agent_privileges(Harness::Claude, Some(plain), shell).unwrap());
+            assert!(!changes_agent_privileges(Harness::Claude, Some(shell), shell).unwrap());
+        }
+        assert!(!changes_agent_privileges(Harness::Claude, Some(plain), "Other text!\n").unwrap());
+    }
+
+    #[test]
+    fn names_differing_only_by_case_collide() {
+        let dir = tempfile::tempdir().unwrap();
+        let commands = dir.path().join("commands");
+        fs::create_dir(&commands).unwrap();
+        fs::write(commands.join("review.md"), "x").unwrap();
+        assert!(ensure_parent(dir.path(), &commands.join("review.md"), true).is_ok());
+        assert!(ensure_parent(dir.path(), &commands.join("Review.md"), true).is_err());
+        assert!(ensure_parent(dir.path(), &commands.join("other.md"), true).is_ok());
     }
 
     #[test]
