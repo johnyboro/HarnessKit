@@ -1,13 +1,12 @@
-import { ExternalLink, X } from "lucide-react";
+import { Download, X } from "lucide-react";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useEscape } from "@/hooks/use-escape";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { localizeChangelog } from "@/lib/i18n/changelog";
+import { toast } from "@/stores/toast-store";
 import { useWebUpdateStore } from "@/stores/web-update-store";
 import { ChangelogMarkdown } from "./changelog-markdown";
-
-const INSTRUCTIONS_URL = "https://github.com/RealZST/HarnessKit#updating";
 
 export function WebUpdateDialog() {
   const { t, i18n } = useTranslation("update");
@@ -15,6 +14,8 @@ export function WebUpdateDialog() {
   const showDialog = useWebUpdateStore((s) => s.showDialog);
   const dismissDialog = useWebUpdateStore((s) => s.dismissDialog);
   const dismissUpdate = useWebUpdateStore((s) => s.dismissUpdate);
+  const installing = useWebUpdateStore((s) => s.installing);
+  const install = useWebUpdateStore((s) => s.install);
 
   const open = showDialog && available !== null;
   const dlgRef = useRef<HTMLDivElement>(null);
@@ -61,15 +62,22 @@ export function WebUpdateDialog() {
           >
             {t("close")}
           </button>
-          <a
-            href={INSTRUCTIONS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
+          <button
+            type="button"
+            disabled={installing}
+            onClick={async () => {
+              try {
+                await install();
+                toast.success(t("restartNote"));
+              } catch (e) {
+                toast.error(String(e instanceof Error ? e.message : e));
+              }
+            }}
+            className="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-50"
           >
-            <ExternalLink size={12} />
-            {t("viewInstructions")}
-          </a>
+            <Download size={12} />
+            {installing ? t("updating") : t("updateNow")}
+          </button>
         </div>
       </div>
     </div>

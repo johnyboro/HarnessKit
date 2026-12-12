@@ -73,10 +73,17 @@
   },
   "update": {
     "updating": "Updating...",
-    "updateTo": "Update to v{{version}}",
+    "updateTo": "Update to {{version}}",
     "checking": "Checking...",
     "checkForUpdates": "Check for Updates",
-    "upToDate": "You're up to date"
+    "upToDate": "You're up to date",
+    "source": "Update from",
+    "sourceHelp": "GitHub repository (owner/name) that releases are taken from.",
+    "saveSource": "Save",
+    "resetSource": "Use default",
+    "sourceSaved": "Updates will come from {{repo}}",
+    "installed": "{{tag}} is installed. Restart HarnessKit to use it.",
+    "failed": "Could not update"
   },
   "footer": {
     "tagline": "One home for every agent",

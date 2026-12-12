@@ -8,7 +8,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 mod grouping;
-mod update;
 use grouping::{ExtensionGroup, build_groups};
 
 #[derive(Parser)]
@@ -317,7 +316,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
 
     if let Commands::Update { check, repo, save } = cli.command {
-        return update::run(&hk_data_dir(), check, repo, save);
+        return run_update(&hk_data_dir(), check, repo, save);
     }
 
     if let Commands::Serve {
@@ -1957,4 +1956,37 @@ mod token_persistence_tests {
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(read_token_if_secure(&path).as_deref(), Some("new"));
     }
+}
+
+fn run_update(data_dir: &Path, only_check: bool, repo: Option<String>, save: bool) -> Result<()> {
+    use hk_core::update;
+    if let Some(repo) = &repo {
+        anyhow::ensure!(
+            update::valid_repo(repo),
+            "Use the form owner/name, not {repo:?}"
+        );
+    }
+    if save {
+        let repo = repo
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("--save needs --repo owner/name"))?;
+        update::save_source(data_dir, repo)?;
+        println!("Updates will come from {repo}");
+    }
+    let repo = repo.unwrap_or_else(|| update::source(data_dir));
+    println!("Looking for the newest release of {repo}…");
+    let found = update::check(&repo)?;
+    if !found.available {
+        println!("Already on {}.", found.tag);
+    } else if only_check {
+        println!("{} is available. Run `hk update` to install it.", found.tag);
+    } else {
+        println!("Downloading {}…", found.tag);
+        update::install(&found)?;
+        println!(
+            "Updated to {}. Restart `hk serve` (or its service) to use it.",
+            found.tag
+        );
+    }
+    Ok(())
 }

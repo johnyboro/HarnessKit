@@ -1,8 +1,9 @@
 {
-  "title": "Update to v{{version}}",
+  "title": "Update to {{version}}",
   "later": "Later",
   "updateNow": "Update Now",
   "updating": "Updating...",
   "close": "Close",
-  "viewInstructions": "View Update Instructions"
+  "viewInstructions": "View Update Instructions",
+  "restartNote": "Restart HarnessKit afterwards to use it."
 }

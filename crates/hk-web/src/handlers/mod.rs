@@ -9,6 +9,7 @@ pub mod projects;
 pub mod repositories;
 pub mod server;
 pub mod settings;
+pub mod update;
 
 use hk_core::store::Store;
 use serde::Deserialize;

@@ -73,10 +73,17 @@
   },
   "update": {
     "updating": "更新中...",
-    "updateTo": "更新到 v{{version}}",
+    "updateTo": "更新到 {{version}}",
     "checking": "检查中...",
     "checkForUpdates": "检查更新",
-    "upToDate": "已是最新版本"
+    "upToDate": "已是最新版本",
+    "source": "更新来源",
+    "sourceHelp": "发布版本所在的 GitHub 仓库(owner/name)。",
+    "saveSource": "保存",
+    "resetSource": "使用默认",
+    "sourceSaved": "将从 {{repo}} 更新",
+    "installed": "已安装 {{tag}},重启 HarnessKit 后生效。",
+    "failed": "更新失败"
   },
   "footer": {
     "tagline": "One home for every agent",

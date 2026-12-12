@@ -18,6 +18,7 @@ pub mod service;
 mod skill_package;
 pub mod skills_cli;
 pub mod store;
+pub mod update;
 pub mod updates;
 
 pub use error::HkError;

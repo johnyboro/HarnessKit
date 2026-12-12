@@ -1,0 +1,48 @@
+name: Release hk (Linux)
+
+# Publishing a tag named hk-<anything> builds the `hk` program (web UI
+# included) and attaches it to a release of that name. `hk update` and
+# install.sh take the newest release.
+on:
+  push:
+    tags:
+      - "hk-*"
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: x86_64-unknown-linux-musl
+
+      - name: Install musl toolchain
+        run: sudo apt-get update && sudo apt-get install -y musl-tools perl make
+
+      - run: npm ci
+
+      - name: Build
+        run: |
+          npm run build
+          cargo build --release -p hk-cli --target x86_64-unknown-linux-musl
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp target/x86_64-unknown-linux-musl/release/hk hk-linux-x64
+          gh release view "${{ github.ref_name }}" >/dev/null 2>&1 \
+            || gh release create "${{ github.ref_name }}" --title "${{ github.ref_name }}" --generate-notes
+          gh release upload "${{ github.ref_name }}" hk-linux-x64 --clobber

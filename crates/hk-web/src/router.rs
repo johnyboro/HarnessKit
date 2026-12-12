@@ -158,6 +158,19 @@ pub fn build_router(state: WebState) -> Router {
             "/api/list_skill_files",
             post(handlers::extensions::list_skill_files),
         )
+        .route(
+            "/api/get_update_source",
+            post(handlers::update::get_update_source),
+        )
+        .route(
+            "/api/set_update_source",
+            post(handlers::update::set_update_source),
+        )
+        .route("/api/check_update", post(handlers::update::check_update))
+        .route(
+            "/api/install_update",
+            post(handlers::update::install_update),
+        )
         // Settings / Dashboard
         .route(
             "/api/get_dashboard_stats",

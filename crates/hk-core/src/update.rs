@@ -1,4 +1,4 @@
-//! `hk update`: replace this binary with the newest GitHub release.
+//! Look for a newer release of this program on GitHub and install it.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// Where releases come from unless a person says otherwise.
-const DEFAULT_REPO: &str = "johnyboro/HarnessKit";
+pub const DEFAULT_REPO: &str = "johnyboro/HarnessKit";
 
 /// The file name of this platform's build in a release.
 fn asset_name() -> Result<&'static str> {
@@ -29,7 +29,7 @@ fn settings_path(data_dir: &Path) -> PathBuf {
     data_dir.join("update.json")
 }
 
-fn valid_repo(repo: &str) -> bool {
+pub fn valid_repo(repo: &str) -> bool {
     let mut parts = repo.split('/');
     let part = |p: Option<&str>| {
         p.is_some_and(|p| {
@@ -54,7 +54,12 @@ pub fn source(data_dir: &Path) -> String {
         .unwrap_or_else(|| DEFAULT_REPO.to_owned())
 }
 
-fn save_source(data_dir: &Path, repo: &str) -> Result<()> {
+/// Go back to the default source.
+pub fn clear_source(data_dir: &Path) {
+    let _ = std::fs::remove_file(settings_path(data_dir));
+}
+
+pub fn save_source(data_dir: &Path, repo: &str) -> Result<()> {
     std::fs::create_dir_all(data_dir)?;
     let saved = Settings {
         repo: Some(repo.to_owned()),
@@ -66,6 +71,8 @@ fn save_source(data_dir: &Path, repo: &str) -> Result<()> {
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
     assets: Vec<Asset>,
 }
 
@@ -120,20 +127,23 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn run(data_dir: &Path, check: bool, repo: Option<String>, save: bool) -> Result<()> {
-    if let Some(repo) = &repo {
-        ensure!(valid_repo(repo), "Use the form owner/name, not {repo:?}");
-    }
-    if save {
-        let repo = repo.as_deref().context("--save needs --repo owner/name")?;
-        save_source(data_dir, repo)?;
-        println!("Updates will come from {repo}");
-    }
-    let repo = repo.unwrap_or_else(|| source(data_dir));
-    println!("Looking for the newest release of {repo}…");
-    let client = client()?;
+/// What a repository's newest release offers this machine.
+#[derive(Debug, Serialize)]
+pub struct Check {
+    pub repo: String,
+    pub tag: String,
+    pub notes: String,
+    /// Whether it differs from the program that is running.
+    pub available: bool,
+    #[serde(skip)]
+    asset: Option<(String, Option<String>)>,
+}
+
+/// Look at the newest release of `repo`.
+pub fn check(repo: &str) -> Result<Check> {
+    ensure!(valid_repo(repo), "Use the form owner/name, not {repo:?}");
     let release: Release = get(
-        &client,
+        &client()?,
         &format!("https://api.github.com/repos/{repo}/releases/latest"),
         "application/vnd.github+json",
     )?
@@ -144,37 +154,34 @@ pub fn run(data_dir: &Path, check: bool, repo: Option<String>, save: bool) -> Re
         .iter()
         .find(|asset| asset.name == wanted)
         .with_context(|| format!("{} has no {wanted} file", release.tag_name))?;
-
-    let exe = std::env::current_exe()?.canonicalize()?;
-    let current = hex(&Sha256::digest(std::fs::read(&exe)?));
     let digest = asset
         .digest
         .as_deref()
         .and_then(|d| d.strip_prefix("sha256:"))
         .map(str::to_owned);
-    if digest.as_deref() == Some(current.as_str()) {
-        println!("Already on {}.", release.tag_name);
-        return Ok(());
-    }
-    if check {
-        println!(
-            "{} is available. Run `hk update` to install it.",
-            release.tag_name
-        );
-        return Ok(());
-    }
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let current = hex(&Sha256::digest(std::fs::read(&exe)?));
+    Ok(Check {
+        repo: repo.to_owned(),
+        tag: release.tag_name,
+        notes: release.body.unwrap_or_default(),
+        available: digest.as_deref() != Some(current.as_str()),
+        asset: Some((asset.url.clone(), digest)),
+    })
+}
 
-    println!("Downloading {} ({wanted})…", release.tag_name);
-    let bytes = get(&client, &asset.url, "application/octet-stream")?.bytes()?;
-    let got = hex(&Sha256::digest(&bytes));
-    match digest {
-        Some(expected) => ensure!(
-            got == expected,
+/// Replace the running program with the release `found` describes. The new
+/// one is used after a restart.
+pub fn install(found: &Check) -> Result<()> {
+    let (url, digest) = found.asset.as_ref().context("Nothing to install")?;
+    let bytes = get(&client()?, url, "application/octet-stream")?.bytes()?;
+    if let Some(expected) = digest {
+        ensure!(
+            &hex(&Sha256::digest(&bytes)) == expected,
             "The download does not match its checksum; nothing was changed"
-        ),
-        None => println!("This release lists no checksum, so the download could not be verified."),
+        );
     }
-
+    let exe = std::env::current_exe()?.canonicalize()?;
     let staged = exe.with_extension("new");
     std::fs::write(&staged, &bytes)?;
     #[cfg(unix)]
@@ -186,11 +193,6 @@ pub fn run(data_dir: &Path, check: bool, repo: Option<String>, save: bool) -> Re
     #[cfg(windows)]
     std::fs::rename(&exe, exe.with_extension("old"))?;
     std::fs::rename(&staged, &exe)?;
-    println!(
-        "Updated {} to {}. Restart `hk serve` (or its service) to use it.",
-        exe.display(),
-        release.tag_name
-    );
     Ok(())
 }
 

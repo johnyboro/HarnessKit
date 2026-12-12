@@ -22,7 +22,7 @@ import {
   type LanguagePreference,
 } from "@/lib/i18n";
 import { api } from "@/lib/invoke";
-import { isDesktop, isMac } from "@/lib/transport";
+import { isDesktop, isMac, transport } from "@/lib/transport";
 import { agentDisplayName, type DiscoveredProject } from "@/lib/types";
 import { useAgentStore } from "@/stores/agent-store";
 import { useProjectStore } from "@/stores/project-store";
@@ -135,6 +135,66 @@ function UpdateSection() {
   );
 }
 
+/** Which GitHub repository releases are taken from. */
+function UpdateSource() {
+  const { t } = useTranslation("settings");
+  const [repo, setRepo] = useState("");
+  const [saved, setSaved] = useState("");
+  useEffect(() => {
+    transport<{ repo: string }>("get_update_source")
+      .then((s) => {
+        setRepo(s.repo);
+        setSaved(s.repo);
+      })
+      .catch(() => {});
+  }, []);
+  const save = async (value: string) => {
+    try {
+      const next = await transport<{ repo: string }>("set_update_source", {
+        repo: value,
+      });
+      setRepo(next.repo);
+      setSaved(next.repo);
+      toast.success(t("update.sourceSaved", { repo: next.repo }));
+      useWebUpdateStore.getState().checkForUpdate(true);
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    }
+  };
+  return (
+    <div className="space-y-1">
+      <label className="text-xs font-medium" htmlFor="update-source">
+        {t("update.source")}
+      </label>
+      <div className="flex items-center gap-2">
+        <input
+          id="update-source"
+          value={repo}
+          onChange={(e) => setRepo(e.target.value)}
+          placeholder="owner/name"
+          className="w-64 rounded-lg border border-border bg-card px-2.5 py-1 text-xs"
+        />
+        <button
+          type="button"
+          disabled={repo === saved}
+          onClick={() => save(repo)}
+          className="rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 transition-colors"
+        >
+          {t("update.saveSource")}
+        </button>
+        <button
+          type="button"
+          onClick={() => save("")}
+          className="rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+        >
+          {t("update.resetSource")}
+        </button>
+      </div>
+      <p className="text-xs text-muted-foreground">{t("update.sourceHelp")}</p>
+    </div>
+  );
+}
+
 function WebUpdateSection() {
   const { t } = useTranslation("settings");
   const available = useWebUpdateStore((s) => s.available);
@@ -150,29 +210,34 @@ function WebUpdateSection() {
   };
 
   return (
-    <div className="flex items-center gap-3">
-      <span className="text-xs text-muted-foreground">v{__APP_VERSION__}</span>
-      {available ? (
-        <button
-          onClick={promptUpdate}
-          className="flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 text-xs text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
-        >
-          <Download size={12} />
-          {t("update.updateTo", { version: available.version })}
-        </button>
-      ) : (
-        <button
-          onClick={handleCheck}
-          disabled={checking}
-          className="flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 transition-colors"
-        >
-          <RefreshCw
-            size={12}
-            className={checking ? "origin-center animate-spin" : ""}
-          />
-          {checking ? t("update.checking") : t("update.checkForUpdates")}
-        </button>
-      )}
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <span className="text-xs text-muted-foreground">
+          v{__APP_VERSION__}
+        </span>
+        {available ? (
+          <button
+            onClick={promptUpdate}
+            className="flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 text-xs text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
+          >
+            <Download size={12} />
+            {t("update.updateTo", { version: available.version })}
+          </button>
+        ) : (
+          <button
+            onClick={handleCheck}
+            disabled={checking}
+            className="flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 transition-colors"
+          >
+            <RefreshCw
+              size={12}
+              className={checking ? "origin-center animate-spin" : ""}
+            />
+            {checking ? t("update.checking") : t("update.checkForUpdates")}
+          </button>
+        )}
+      </div>
+      <UpdateSource />
     </div>
   );
 }
