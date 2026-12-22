@@ -1791,8 +1791,12 @@ impl Library {
     }
 
     fn exchange_with(&self, registry: &NodeRegistry, node: uuid::Uuid) -> Result<()> {
-        let call = |command: &str, body: serde_json::Value| -> Result<Exchange> {
+        let call = |command: &str, body: serde_json::Value| -> Result<Option<Exchange>> {
             let (status, bytes) = registry.forward(node, command, serde_json::to_vec(&body)?)?;
+            // A read-only node can be inspected but is not a replication target.
+            if status == 204 && command == "library_export" {
+                return Ok(None);
+            }
             if status != 200 {
                 let reason = serde_json::from_slice::<serde_json::Value>(&bytes)
                     .ok()
@@ -1800,12 +1804,17 @@ impl Library {
                     .unwrap_or_else(|| format!("HTTP {status}"));
                 anyhow::bail!("{reason}");
             }
-            serde_json::from_slice(&bytes).context("Unexpected reply; is that machine up to date?")
+            serde_json::from_slice(&bytes)
+                .map(Some)
+                .context("Unexpected reply; is that machine up to date?")
         };
-        let theirs = call(
+        let Some(theirs) = call(
             "library_export",
             serde_json::json!({ "have": self.status()?.revision }),
-        )?;
+        )?
+        else {
+            return Ok(());
+        };
         if let Some(bundle) = &theirs.bundle {
             self.import_bundle(&decode(bundle)?)?;
         }

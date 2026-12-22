@@ -31,8 +31,11 @@ export function setEnvironmentTarget(target: string): void {
 
 /** Commands that always talk to the node serving this page. */
 export const LOCAL_ONLY_COMMANDS = new Set([
+  "get_remote_access",
+  "set_remote_access",
   "list_nodes",
   "add_node",
+  "rename_node",
   "remove_node",
   "node_status",
   "server_info",

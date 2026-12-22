@@ -22,6 +22,8 @@ fn test_state() -> (WebState, tempfile::TempDir) {
         pending_clones: Default::default(),
         token: None,
         peer_token: None,
+        node_token: None,
+        allow_remote_owner: false,
         node_name: "test-node".to_string(),
         home,
     };
@@ -198,6 +200,164 @@ async fn list_extensions_returns_array() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn receiving_machine_allows_only_direct_opted_in_owners() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+    let (mut state, _tmp) = test_state();
+    state.token = Some("owner".into());
+    state.node_token = Some("node-test".into());
+    state.allow_remote_owner = true;
+    let app = hk_web::router::build_router(state);
+    let call = |token: &str, forwarded: bool, path: &str, body: &str| {
+        let mut req = Request::post(format!("/api/{path}"))
+            .extension(ConnectInfo(
+                "100.88.201.89:8080".parse::<SocketAddr>().unwrap(),
+            ))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json");
+        if forwarded {
+            req = req.header("x-hk-forwarded", "1");
+        }
+        app.clone()
+            .oneshot(req.body(Body::from(body.to_owned())).unwrap())
+    };
+    let set = "set_remote_access";
+    let disabled = r#"{"access":"disabled"}"#;
+    assert_eq!(
+        call("owner", false, set, disabled).await.unwrap().status(),
+        200
+    );
+    assert_eq!(
+        call("owner", false, "get_remote_access", "{}")
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        call("node-test", false, set, disabled)
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        call("owner", true, set, disabled).await.unwrap().status(),
+        403
+    );
+    assert_eq!(
+        call("bad", false, set, disabled).await.unwrap().status(),
+        401
+    );
+    assert_eq!(
+        call("node-test", false, "server_info", "{}")
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        call("owner", false, set, r#"{"access":"full"}"#)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+}
+
+#[tokio::test]
+async fn receiving_machine_controls_remote_access() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+    let (mut state, _tmp) = test_state();
+    state.token = Some("owner".into());
+    state.node_token = Some("node-test".into());
+    let app = hk_web::router::build_router(state);
+    let call = |local: bool, path: &str, body: &str| {
+        let addr: SocketAddr = if local {
+            "127.0.0.1:8000"
+        } else {
+            "192.0.2.1:8000"
+        }
+        .parse()
+        .unwrap();
+        app.clone().oneshot(
+            Request::post(format!("/api/{path}"))
+                .extension(ConnectInfo(addr))
+                .header("authorization", "Bearer owner")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+    };
+    let node = |path: &str| {
+        app.clone().oneshot(
+            Request::post(format!("/api/{path}"))
+                .extension(ConnectInfo("127.0.0.1:8080".parse::<SocketAddr>().unwrap()))
+                .header("authorization", "Bearer node-test")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+    };
+    assert_eq!(node("server_info").await.unwrap().status(), 200);
+    assert_eq!(node("set_remote_access").await.unwrap().status(), 403);
+    let set = "set_remote_access";
+    let read = r#"{"access":"read_only"}"#;
+    assert_eq!(call(true, set, read).await.unwrap().status(), 200);
+    assert_eq!(node("library_export").await.unwrap().status(), 204);
+    assert_eq!(node("delete_extension").await.unwrap().status(), 403);
+    assert_eq!(
+        call(false, "server_info", "{}").await.unwrap().status(),
+        200
+    );
+    assert_eq!(
+        call(false, "list_extensions", "{}").await.unwrap().status(),
+        200
+    );
+    for path in [
+        set,
+        "library_import",
+        "toggle_extension",
+        "add_node",
+        "install_update",
+        "library_items",
+    ] {
+        assert_eq!(
+            call(false, path, r#"{"request":{"kind":"sync"}}"#)
+                .await
+                .unwrap()
+                .status(),
+            403,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        call(true, set, r#"{"access":"disabled"}"#)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        call(false, "server_info", "{}").await.unwrap().status(),
+        403
+    );
+    assert_eq!(
+        call(true, set, r#"{"access":"full"}"#)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(call(false, set, read).await.unwrap().status(), 403);
+    assert_eq!(
+        call(false, "server_info", "{}").await.unwrap().status(),
+        200
+    );
 }
 
 #[tokio::test]
@@ -635,6 +795,25 @@ async fn one_node_can_browse_another_without_exposing_its_token() {
         .to_owned();
     assert!(!added.contains("remote-secret"));
 
+    let (status, renamed) = post(
+        &format!("{local_url}/api/rename_node"),
+        "local-secret",
+        serde_json::json!({"id": id, "name": "  Mini PC  "}),
+    )
+    .await;
+    assert_eq!(status, 200, "{renamed}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&renamed).unwrap(),
+        serde_json::json!({"id": id, "name": "Mini PC", "url": remote_url})
+    );
+    let (status, _) = post(
+        &format!("{local_url}/api/node/{id}/rename_node"),
+        "local-secret",
+        serde_json::json!({"id": id, "name": "Forbidden"}),
+    )
+    .await;
+    assert_eq!(status, 403);
+
     // The browser sees the remote node's identity through the local server.
     let (status, info) = post(
         &format!("{local_url}/api/node/{id}/server_info"),
@@ -668,6 +847,7 @@ async fn one_node_can_browse_another_without_exposing_its_token() {
         serde_json::json!({}),
     )
     .await;
+    assert!(listed.contains("Mini PC"));
     assert!(!listed.contains("remote-secret"));
 }
 

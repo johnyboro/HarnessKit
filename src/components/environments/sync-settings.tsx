@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Backups } from "@/components/sync/backups";
 import {
@@ -9,13 +9,79 @@ import {
   ShareSelect,
   SyncLoading,
 } from "@/components/sync/controls";
+import { AppSelect } from "@/components/ui/app-select";
 import { useSaving } from "@/hooks/use-saving";
+import { getEnvironmentTarget, LOCAL_TARGET } from "@/lib/environment-target";
+import { isDesktop, transport } from "@/lib/transport";
 import { everywhere, useSyncStore } from "@/stores/sync-store";
 
 const field =
   "rounded-lg border border-border bg-background px-2 py-1.5 text-xs";
 const row =
   "flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3";
+
+const levels = ["full", "read_only", "disabled"] as const;
+type Access = (typeof levels)[number];
+
+function RemoteManagement() {
+  const { t } = useTranslation("environments");
+  const [access, setAccess] = useState<Access>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    transport<Access>("get_remote_access", {})
+      .then((value) => {
+        if (live && levels.includes(value)) setAccess(value);
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const save = async (value: string) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      setAccess(
+        await transport<Access>("set_remote_access", { access: value }),
+      );
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="space-y-2">
+      <h2 className="text-lg font-semibold">{t("management.title")}</h2>
+      <div className={row}>
+        <p className="min-w-60 flex-1 text-sm text-muted-foreground">
+          {t("management.help")}
+        </p>
+        {access && (
+          <AppSelect
+            label={t("management.title")}
+            value={access}
+            saving={busy}
+            options={levels.map((value) => ({
+              value,
+              label: t(`management.${value}`),
+            }))}
+            onChange={save}
+          />
+        )}
+      </div>
+      {failed && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("management.error")}
+        </p>
+      )}
+    </section>
+  );
+}
 
 /** Settings that apply to this machine as a whole. */
 export function SyncSettings() {
@@ -35,6 +101,9 @@ export function SyncSettings() {
 
   return (
     <>
+      {!isDesktop() && getEnvironmentTarget() === LOCAL_TARGET && (
+        <RemoteManagement />
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"

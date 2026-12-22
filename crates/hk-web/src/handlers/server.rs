@@ -68,6 +68,30 @@ pub struct ServerInfo {
     pub node_name: String,
 }
 
+use hk_core::distributed::RemoteAccess;
+
+pub async fn get_remote_access(State(state): State<WebState>) -> Json<RemoteAccess> {
+    Json(RemoteAccess::load(&state.home.join(".harnesskit")))
+}
+
+#[derive(Deserialize)]
+pub struct AccessBody {
+    access: RemoteAccess,
+}
+
+pub async fn set_remote_access(
+    State(state): State<WebState>,
+    Json(body): Json<AccessBody>,
+) -> Result<Json<RemoteAccess>, ApiError> {
+    blocking(move || {
+        body.access
+            .save(&state.home.join(".harnesskit"))
+            .map_err(failed)?;
+        Ok(body.access)
+    })
+    .await
+}
+
 pub async fn server_info(State(state): State<WebState>) -> Json<ServerInfo> {
     Json(ServerInfo {
         node_name: state.node_name.clone(),
@@ -283,9 +307,13 @@ fn failed(error: impl std::fmt::Display) -> HkError {
 
 pub async fn library_items(
     State(state): State<WebState>,
+    restricted: Option<axum::Extension<crate::auth::ReadOnly>>,
     Json(ItemsBody { request }): Json<ItemsBody>,
 ) -> Result<Json<hk_core::distributed::ItemsResponse>, ApiError> {
     require_token(&state)?;
+    if restricted.is_some() && !matches!(request, hk_core::distributed::ItemRequest::List) {
+        return Err(ApiError::forbidden("This machine is read-only"));
+    }
     blocking(move || {
         let host = hk_core::distributed::Host {
             store: &state.store,

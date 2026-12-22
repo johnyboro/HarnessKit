@@ -63,6 +63,21 @@ pub async fn add_node(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameNode {
+    id: Uuid,
+    name: String,
+}
+
+pub async fn rename_node(
+    State(state): State<WebState>,
+    Json(request): Json<RenameNode>,
+) -> Result<Json<NodeView>, ApiError> {
+    let registry = registry(&state)?;
+    blocking(move || registry.rename(request.id, &request.name)).await
+}
+
 pub async fn remove_node(
     State(state): State<WebState>,
     Json(request): Json<NodeId>,

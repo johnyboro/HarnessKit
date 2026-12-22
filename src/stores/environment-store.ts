@@ -32,6 +32,7 @@ interface EnvironmentState {
     token: string;
     allow_offline?: boolean;
   }) => Promise<void>;
+  rename: (id: string, name: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
   /** Switch the environment every page is looking at. */
   select: (target: string) => void;
@@ -80,6 +81,16 @@ export const useEnvironmentStore = create<EnvironmentState>((set, get) => ({
     forgetNodes();
     await get().load();
     await get().checkStatus();
+  },
+  rename: async (id, name) => {
+    const updated = await transport<EnvironmentNode>("rename_node", {
+      id,
+      name,
+    });
+    forgetNodes();
+    set(({ nodes }) => ({
+      nodes: nodes.map((n) => (n.id === id ? updated : n)),
+    }));
   },
   remove: async (id) => {
     await transport("remove_node", { id });

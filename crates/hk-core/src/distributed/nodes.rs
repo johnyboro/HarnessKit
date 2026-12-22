@@ -17,14 +17,42 @@ use std::time::Duration;
 use uuid::Uuid;
 
 const FILE: &str = "nodes.json";
+/// Receiver-owned, never exchanged as part of the library.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteAccess {
+    Full,
+    ReadOnly,
+    Disabled,
+}
+
+impl RemoteAccess {
+    pub fn load(dir: &Path) -> Self {
+        match fs::read(dir.join("remote-access.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(Self::Disabled),
+            // Preserve the behavior of existing servers before their first choice.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::Full,
+            Err(_) => Self::Disabled,
+        }
+    }
+
+    pub fn save(self, dir: &Path) -> anyhow::Result<()> {
+        fs::create_dir_all(dir)?;
+        super::native_file::save_state(&dir.join("remote-access.json"), &self)
+    }
+}
+
 const MAX_NODES: usize = 64;
 const MAX_RESPONSE: u64 = 64 * 1024 * 1024;
 
 /// Commands that manage this node's own registry or identity. They are never
 /// forwarded, so a node cannot be used to reach other nodes' registries.
 pub const LOCAL_ONLY_COMMANDS: &[&str] = &[
+    "get_remote_access",
+    "set_remote_access",
     "list_nodes",
     "add_node",
+    "rename_node",
     "remove_node",
     "node_status",
     "query_peer_status",
@@ -180,13 +208,36 @@ impl NodeRegistry {
             .collect())
     }
 
-    pub fn add(&self, node: NewNode) -> Result<NodeView> {
-        let name = node.name.trim().to_owned();
+    fn validate_name(name: &str) -> Result<String> {
+        let name = name.trim().to_owned();
         if name.is_empty() || name.len() > 64 {
             return Err(HkError::Validation(
                 "Give the environment a short name".into(),
             ));
         }
+        Ok(name)
+    }
+
+    pub fn rename(&self, id: Uuid, name: &str) -> Result<NodeView> {
+        let name = Self::validate_name(name)?;
+        let mut records = self.read()?;
+        if records.iter().any(|r| r.id != id && r.name == name) {
+            return Err(HkError::Conflict(
+                "An environment with this name already exists".into(),
+            ));
+        }
+        let record = records
+            .iter_mut()
+            .find(|r| r.id == id)
+            .ok_or_else(|| HkError::NotFound("Environment does not exist".into()))?;
+        record.name = name.clone();
+        let url = record.url.clone();
+        self.write(&records)?;
+        Ok(NodeView { id, name, url })
+    }
+
+    pub fn add(&self, node: NewNode) -> Result<NodeView> {
+        let name = Self::validate_name(&node.name)?;
         if node.token.trim().is_empty() {
             return Err(HkError::Validation("An access token is required".into()));
         }

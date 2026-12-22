@@ -74,9 +74,18 @@ pub fn build_router(state: WebState) -> Router {
         .route("/api/health", get(health))
         // Node identity (web mode multi-node distinction)
         .route("/api/server_info", post(handlers::server::server_info))
+        .route(
+            "/api/get_remote_access",
+            post(handlers::server::get_remote_access),
+        )
+        .route(
+            "/api/set_remote_access",
+            post(handlers::server::set_remote_access),
+        )
         // Other environments: registry and request forwarding
         .route("/api/list_nodes", post(handlers::nodes::list_nodes))
         .route("/api/add_node", post(handlers::nodes::add_node))
+        .route("/api/rename_node", post(handlers::nodes::rename_node))
         .route("/api/remove_node", post(handlers::nodes::remove_node))
         .route("/api/node_status", post(handlers::nodes::node_status))
         .route("/api/node/{id}/{command}", post(handlers::nodes::forward))

@@ -249,13 +249,40 @@ This replaces the item and file lists on the Environments page.
   default mode and remote copy on Environments.
 
 
+## Receiving remote requests
+
+Use the receiving machine's `~/.harnesskit/node-token` when adding it, not its
+web login. Node tokens cannot administer the registry, proxy through the node,
+change its remote policy or install program updates. Existing registrations
+using web tokens still work; replace them to separate credentials.
+
+Environments → Remote management requires an authenticated, direct owner
+connection on loopback by default. For headless machines run `hk serve --host
+<tailscale-IP> --allow-remote-owner`. This keeps loopback and adds the named
+address for the owner. It will not accept a wildcard, `--no-token` or `--node-host`.
+The web token grants owner access even when node management is disabled; do
+not share it with nodes. Use a protected network: the flag does not enable TLS.
+Node tokens and forwarded requests never gain owner permissions from this option.
+The setting is local (`~/.harnesskit/remote-access.json`).
+Full preserves existing behavior. Read-only allows inventory/status and the
+library list, rejects writes, and declines inbound bundle exchange. Disabled
+rejects remote API access. These options do not stop outgoing connections:
+No sync is still needed to pause local deployment and publication. Do not put
+a proxy that makes remote clients appear local in front of the owner listener.
+`hk serve --node-host <private-IP>` adds a node-token-only listener on that IP
+while leaving the owner UI on loopback. Use a protected network such as Tailscale.
+
 ## Updating the program
 
 `hk update` (and the Update button in Settings) replaces the running `hk` with
-the newest GitHub release of a configured repository (`owner/name`, default
+a newer compatible GitHub release of a configured repository (`owner/name`, default
 `johnyboro/HarnessKit`, chosen in Settings, `hk update --repo … --save`, or the
 `HK_UPDATE_REPO` variable which also locks the choice). The download must match
 the SHA-256 digest GitHub lists for the file; a release without one is refused.
+
+Source builds accept only higher stable semantic versions (e.g. `hk-v1.19.0`).
+The release workflow embeds `HK_RELEASE_TAG`; `hk-test-N` builds follow only
+higher test numbers. A different checksum alone is not a newer version.
 
 Trust boundary: whoever holds a node's web token can pick the source repository
 and install from it, which is as powerful as running a program as that user.

@@ -121,6 +121,15 @@ enum Commands {
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
 
+        /// Allow direct owner logins to manage access on a specific private --host IP.
+        /// Also listens on loopback. Never use on an unprotected network.
+        #[arg(long, conflicts_with_all = ["no_token", "node_host"])]
+        allow_remote_owner: bool,
+
+        /// Additional address for registered nodes only (for example a Tailscale IP).
+        #[arg(long, conflicts_with = "no_token")]
+        node_host: Option<std::net::IpAddr>,
+
         /// Access token. If omitted, a persistent token is auto-generated and
         /// stored at ~/.harnesskit/web-token (mode 0600). Prefer this over
         /// passing --token on shared hosts: command-line args are visible to
@@ -322,6 +331,8 @@ fn main() -> Result<()> {
     if let Commands::Serve {
         port,
         host,
+        node_host,
+        allow_remote_owner,
         token,
         no_token,
         name,
@@ -338,6 +349,11 @@ fn main() -> Result<()> {
         rt.block_on(hk_web::serve(hk_web::ServeOptions {
             port,
             host,
+            node_host,
+            allow_remote_owner,
+            node_token: effective_token
+                .as_ref()
+                .map(|_| load_or_create_token("node-token")),
             token: effective_token,
             peer_token,
             name,
@@ -724,7 +740,7 @@ fn resolve_serve_token(explicit: Option<String>, no_token: bool) -> Option<Strin
     if let Some(token) = explicit {
         return Some(token);
     }
-    Some(load_or_create_token())
+    Some(load_or_create_token("web-token"))
 }
 
 /// Generate a 128-bit random token rendered as 32 hex chars.
@@ -741,8 +757,8 @@ fn generate_token() -> String {
 /// are looser than `0600` (e.g. left world-readable by an older version or a
 /// hostile pre-creation), the token is treated as compromised and regenerated.
 /// Falls back to an in-memory token if the file cannot be persisted.
-fn load_or_create_token() -> String {
-    let path = hk_data_dir().join("web-token");
+fn load_or_create_token(name: &str) -> String {
+    let path = hk_data_dir().join(name);
 
     if let Some(token) = read_token_if_secure(&path) {
         return token;
@@ -1977,7 +1993,7 @@ fn run_update(data_dir: &Path, only_check: bool, repo: Option<String>, save: boo
     println!("Looking for the newest release of {repo}…");
     let found = update::check(&repo)?;
     if !found.available {
-        println!("Already on {}.", found.tag);
+        println!("No newer compatible release (latest tag: {}).", found.tag);
     } else if only_check {
         println!("{} is available. Run `hk update` to install it.", found.tag);
     } else {

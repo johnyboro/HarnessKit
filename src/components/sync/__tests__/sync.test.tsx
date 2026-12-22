@@ -8,6 +8,7 @@ import { useSyncStore } from "@/stores/sync-store";
 
 const transport = vi.fn();
 vi.mock("@/lib/transport", () => ({
+  isDesktop: () => false,
   transport: (...args: unknown[]) => transport(...args),
 }));
 
@@ -104,6 +105,22 @@ describe("sharing a setup and its agents", () => {
   beforeEach(() => {
     transport.mockReset().mockResolvedValue(report);
     useSyncStore.setState({ report, error: undefined });
+  });
+
+  it("lets the local owner choose remote access independently of sync", async () => {
+    transport.mockImplementation(async (command, args) => {
+      if (command === "get_remote_access") return "full";
+      if (command === "set_remote_access") return args.access;
+      return report;
+    });
+    render(<SyncSettings />);
+    await screen.findByRole("combobox", { name: "Remote management" });
+    pick("Remote management", "read_only");
+    await waitFor(() =>
+      expect(transport).toHaveBeenCalledWith("set_remote_access", {
+        access: "read_only",
+      }),
+    );
   });
 
   it("offers sharing and No sync for new setups", async () => {

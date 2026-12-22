@@ -12,6 +12,8 @@ pub struct WebState {
     pub token: Option<String>,
     /// Dedicated bearer credential scoped to the read-only peer API.
     pub peer_token: Option<String>,
+    pub node_token: Option<String>,
+    pub allow_remote_owner: bool,
     /// Human-readable name for this node, shown in the web UI so multiple
     /// tabs pointing at different remote hosts are distinguishable. Defaults
     /// to the machine hostname; overridable via `hk serve --name`.

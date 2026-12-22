@@ -12,6 +12,9 @@ use std::sync::Arc;
 pub struct ServeOptions {
     pub port: u16,
     pub host: String,
+    pub node_host: Option<IpAddr>,
+    pub allow_remote_owner: bool,
+    pub node_token: Option<String>,
     pub token: Option<String>,
     pub peer_token: Option<String>,
     /// Optional node label override; falls back to the machine hostname.
@@ -46,7 +49,34 @@ fn reachable_ipv4_addrs() -> Vec<Ipv4Addr> {
     addrs
 }
 
+fn parse_host(host: &str) -> Result<IpAddr, std::net::AddrParseError> {
+    match host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        Some(ipv6) => ipv6.parse().map(IpAddr::V6),
+        None => host.parse(),
+    }
+}
+
+#[test]
+fn listen_host_accepts_both_ipv6_spellings() {
+    let localhost = IpAddr::from(std::net::Ipv6Addr::LOCALHOST);
+    assert_eq!(parse_host("::1").unwrap(), localhost);
+    assert_eq!(parse_host("[::1]").unwrap(), localhost);
+    assert_eq!(parse_host("127.0.0.1").unwrap(), Ipv4Addr::LOCALHOST);
+    assert!(parse_host("[::1").is_err());
+    assert!(parse_host("[127.0.0.1]").is_err());
+}
+
 pub async fn serve(options: ServeOptions) -> anyhow::Result<()> {
+    let addr = SocketAddr::new(parse_host(&options.host)?, options.port);
+    if options.allow_remote_owner {
+        anyhow::ensure!(
+            options.token.as_ref().is_some_and(|t| !t.trim().is_empty())
+                && options.node_host.is_none()
+                && !addr.ip().is_loopback()
+                && !addr.ip().is_unspecified(),
+            "--allow-remote-owner requires authentication and a specific private --host address, not a wildcard or loopback"
+        );
+    }
     if let Some(peer) = &options.peer_token {
         anyhow::ensure!(
             options
@@ -54,6 +84,14 @@ pub async fn serve(options: ServeOptions) -> anyhow::Result<()> {
                 .as_ref()
                 .is_some_and(|admin| !admin.is_empty() && admin != peer),
             "The peer API requires a separate web administration token"
+        );
+    }
+    if let Some(node) = &options.node_token {
+        anyhow::ensure!(
+            !node.is_empty()
+                && options.token.as_ref().is_some_and(|admin| admin != node)
+                && options.peer_token.as_ref() != Some(node),
+            "Use distinct node, peer and owner tokens"
         );
     }
     let home = hk_core::home_dir();
@@ -68,6 +106,8 @@ pub async fn serve(options: ServeOptions) -> anyhow::Result<()> {
         adapters: Arc::new(adapter::all_adapters()),
         pending_clones: Default::default(),
         token: options.token.clone(),
+        node_token: options.node_token.clone(),
+        allow_remote_owner: options.allow_remote_owner,
         peer_token: options.peer_token.clone(),
         node_name: node_name.clone(),
         home,
@@ -88,14 +128,16 @@ pub async fn serve(options: ServeOptions) -> anyhow::Result<()> {
     });
 
     let app = router::build_router(state);
-    let addr: SocketAddr = format!("{}:{}", options.host, options.port).parse()?;
 
     // When auth is enabled, embed the token in the URL so the user can paste a
     // single link and be logged in — the frontend reads it and strips it from
     // the address bar. Mirrors Jupyter's `?token=` flow.
-    let token_query = options
+    // A remote owner credential must not appear in the service journal.
+    let display_token = options
         .token
         .as_deref()
+        .filter(|_| !options.allow_remote_owner);
+    let token_query = display_token
         .map(|t| format!("/?token={t}"))
         .unwrap_or_default();
 
@@ -130,11 +172,54 @@ pub async fn serve(options: ServeOptions) -> anyhow::Result<()> {
             eprintln!("HarnessKit Web UI [{node_name}] running at http://{addr}{token_query}");
         }
     }
-    if let Some(token) = &options.token {
+    if let Some(token) = display_token {
         eprintln!("Auth token: {token}");
     }
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    if options.allow_remote_owner {
+        let local = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
+        tokio::try_join!(
+            axum::serve(
+                local,
+                app.clone()
+                    .into_make_service_with_connect_info::<SocketAddr>()
+            )
+            .into_future(),
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>()
+            )
+            .into_future()
+        )?;
+    } else if let Some(ip) = options.node_host {
+        anyhow::ensure!(
+            options.node_token.is_some()
+                && addr.ip().is_loopback()
+                && !ip.is_unspecified()
+                && !ip.is_loopback(),
+            "Use a loopback UI and a specific network IP for nodes"
+        );
+        let nodes = tokio::net::TcpListener::bind(SocketAddr::new(ip, options.port)).await?;
+        let remote = app.clone().layer(axum::Extension(auth::NodeOnly));
+        tokio::try_join!(
+            axum::serve(
+                nodes,
+                remote.into_make_service_with_connect_info::<SocketAddr>()
+            )
+            .into_future(),
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>()
+            )
+            .into_future()
+        )?;
+    } else {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await?;
+    }
     Ok(())
 }

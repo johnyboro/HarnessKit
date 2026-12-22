@@ -40,7 +40,7 @@ pub use library::{
     EnvironmentAssignments, EnvironmentOverview, Library, LibraryDiff, LibraryEdit,
     LibraryEditKind, LibraryHistoryEntry, LibrarySetup, LibrarySnapshot,
 };
-pub use nodes::{LOCAL_ONLY_COMMANDS, NewNode, NodeRegistry, NodeStatus, NodeView};
+pub use nodes::{LOCAL_ONLY_COMMANDS, NewNode, NodeRegistry, NodeStatus, NodeView, RemoteAccess};
 pub use peer::{PeerQuery, PeerStatus, STATUS_PATH as PEER_STATUS_PATH, query_peer};
 pub use preferences::{PreferenceAction, PreferenceReport, PreferenceStatus};
 pub use roots::RegisteredRoot;

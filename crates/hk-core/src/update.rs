@@ -183,7 +183,7 @@ pub struct Check {
     pub repo: String,
     pub tag: String,
     pub notes: String,
-    /// Whether it differs from the program that is running.
+    /// Whether this release is newer and its binary differs.
     pub available: bool,
     #[serde(skip)]
     asset: Option<(String, String)>,
@@ -201,14 +201,36 @@ pub fn check(repo: &str) -> Result<Check> {
     }
 }
 
+// Only compare versions within the same release channel. A local build
+// without a release tag follows stable versions, never arbitrary test tags.
+fn newer(current: &str, candidate: &str) -> bool {
+    fn test_number(tag: &str) -> Option<u64> {
+        tag.strip_prefix("hk-test-")?.parse().ok()
+    }
+    fn version(tag: &str) -> Option<semver::Version> {
+        let tag = tag.strip_prefix("hk-").unwrap_or(tag);
+        semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
+    }
+    if let (Some(a), Some(b)) = (test_number(current), test_number(candidate)) {
+        return b > a;
+    }
+    match (version(current), version(candidate)) {
+        (Some(a), Some(b)) => {
+            (b.pre.is_empty() || !a.pre.is_empty()) && b.cmp_precedence(&a).is_gt()
+        }
+        _ => false,
+    }
+}
+
 fn describe(repo: &str, tag: String, notes: String, url: String, digest: String) -> Result<Check> {
-    let exe = running_exe()?.canonicalize()?;
-    let current = hex(&Sha256::digest(std::fs::read(&exe)?));
+    let installed = option_env!("HK_RELEASE_TAG").unwrap_or(env!("CARGO_PKG_VERSION"));
+    let available =
+        newer(installed, &tag) && digest != hex(&Sha256::digest(std::fs::read(running_exe()?)?));
     Ok(Check {
         repo: repo.to_owned(),
         tag,
         notes,
-        available: digest != current,
+        available,
         asset: Some((url, digest)),
     })
 }
@@ -298,6 +320,7 @@ impl Drop for Installing {
 /// Replace the running program with the release `found` describes. The new
 /// one is used after a restart.
 pub fn install(found: &Check) -> Result<()> {
+    ensure!(found.available, "No newer compatible release");
     let _only_one = Installing::begin()?;
     let (url, expected) = found.asset.as_ref().context("Nothing to install")?;
     let exe = running_exe()?.canonicalize()?;
@@ -362,6 +385,30 @@ mod tests {
         let found = check_from_release_page("johnyboro/HarnessKit").unwrap();
         assert!(found.tag.starts_with("hk-"));
         assert!(found.asset.is_some());
+    }
+
+    #[test]
+    fn release_order() {
+        assert!(!newer("1.18.0", "hk-test-27"));
+        assert!(!newer("1.18.0", "hk-v1.18.0+build"));
+        assert!(!newer("1.18.0", "v1.17.9"));
+        assert!(!newer("1.18.0", "v1.19.0-rc.1"));
+        assert!(newer("1.18.0", "hk-v1.19.0"));
+        assert!(newer("hk-test-9", "hk-test-10"));
+        assert!(!newer("hk-test-27", "hk-test-26"));
+    }
+
+    #[test]
+    fn differing_binary_is_not_proof_of_an_upgrade() {
+        let check = describe(
+            "user/fork",
+            "unversioned".into(),
+            String::new(),
+            String::new(),
+            "0".repeat(64),
+        )
+        .unwrap();
+        assert!(!check.available);
     }
 
     #[test]
