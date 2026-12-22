@@ -31,10 +31,10 @@
   "loading": "正在加载环境…",
   "settings": {
     "defaultsTitle": "本机的新增内容",
-    "defaultsHelp": "本机如何跟随尚未选择模式的配置。可在“智能体”页面按配置单独更改。",
+    "defaultsHelp": "共享范围仅适用于新发现且处于自动模式的配置。不同步会暂停本机所有配置的自动收发，包括单独设置的配置。库历史仍会同步。",
     "defaultsLabel": "默认同步模式",
     "defaultsTitleAll": "所有机器的新增内容",
-    "defaultsHelpAll": "各机器如何跟随尚未选择模式的配置。可在“智能体”页面按配置单独更改。",
+    "defaultsHelpAll": "共享范围仅适用于新发现且处于自动模式的配置。不同步会暂停本机所有配置的自动收发，包括单独设置的配置。库历史仍会同步。 批量操作会跳过已暂停的机器，请单独恢复。",
     "remoteMissing": "未连接到 {{names}}。",
     "syncNow": "立即同步",
     "syncing": "同步中…",
@@ -59,7 +59,7 @@
       "automatic": "自动",
       "manual": "先询问",
       "subscribe": "仅接收",
-      "untracked": "关闭",
+      "untracked": "不同步",
       "mixed": "不一致"
     },
     "modeHelp": {

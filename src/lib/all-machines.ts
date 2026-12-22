@@ -114,6 +114,13 @@ export function combine(reports: MachineReport[]): SyncReport {
   const tracked = new Set(items.map((item) => item.key));
   return {
     ...local,
+    default_share: reports.every(
+      ({ report }) =>
+        JSON.stringify(report.default_share ?? { kind: "local" }) ===
+        JSON.stringify(local.default_share ?? { kind: "local" }),
+    )
+      ? (local.default_share ?? { kind: "local" })
+      : "mixed",
     default_mode: common<Mode | "mixed">(
       reports.map((r) => r.report.default_mode),
     ),
@@ -196,6 +203,7 @@ const PER_MACHINE = new Set([
   "set_file_mode",
   "set_mode",
   "set_default_mode",
+  "set_default_share",
   "set_remote",
   "set_profile_extension",
   "set_access",
@@ -220,6 +228,12 @@ export function targets(
   if (!PER_MACHINE.has(request.kind)) return null;
   const { kind, key, setup, path } = request;
   const wanted = reports.filter(({ report }) => {
+    // A paused machine must be resumed individually.
+    if (
+      report.default_mode === "untracked" &&
+      !["set_remote", "set_access", "set_profile_extension"].includes(kind)
+    )
+      return false;
     switch (kind) {
       case "set_file_mode":
         return report.files.some((f) => f.setup === setup && f.path === path);

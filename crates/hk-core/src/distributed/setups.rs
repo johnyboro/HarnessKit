@@ -32,14 +32,14 @@ pub struct Share {
 }
 
 impl Share {
-    fn local() -> Self {
+    pub(super) fn local() -> Self {
         Self {
             kind: ShareKind::Local,
             machines: BTreeSet::new(),
         }
     }
 
-    fn of(audience: &Audience) -> Self {
+    pub(super) fn of(audience: &Audience) -> Self {
         match &audience.machines {
             Some(machines) => Self {
                 kind: ShareKind::Selected,
@@ -283,13 +283,16 @@ impl Library {
                 Ok(())
             })?;
         }
-        let state = self.shared_now()?;
         let roots = local_roots()?;
+        self.share_new_setups(roots.keys())?;
+        let state = self.shared_now()?;
         for setup in state.setups.keys() {
             let Some(root) = roots.get(setup) else {
                 continue;
             };
-            if !state.setup_includes(setup, this_machine) {
+            if !state.setup_includes(setup, this_machine)
+                || self.effective_mode(setup)? == SyncPolicy::Untracked
+            {
                 continue;
             }
             let profiles = self.profiles_of(setup)?;
@@ -535,7 +538,11 @@ impl Library {
                     own_share: excluded || own.is_some(),
                     share: effective,
                     own_mode,
-                    mode: own_mode.unwrap_or(mode),
+                    mode: if mode == SyncPolicy::Untracked {
+                        mode
+                    } else {
+                        own_mode.unwrap_or(mode)
+                    },
                     status,
                     error,
                     library_profile,

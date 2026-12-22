@@ -6,6 +6,7 @@ import {
   button,
   ModeSelect,
   primary,
+  ShareSelect,
   SyncLoading,
 } from "@/components/sync/controls";
 import { useSaving } from "@/hooks/use-saving";
@@ -82,6 +83,22 @@ export function SyncSettings() {
                   ? t("settings.defaultsHelpAll")
                   : t("settings.defaultsHelp")}
               </p>
+              <span className="inline-flex items-center gap-2 text-xs">
+                {t("share.shareWith")}
+                <ShareSelect
+                  label={t("share.shareWith")}
+                  share={
+                    report.default_share && report.default_share !== "mixed"
+                      ? report.default_share
+                      : { kind: "local" }
+                  }
+                  mixed={report.default_share === "mixed"}
+                  report={report}
+                  onChange={(share, machines) =>
+                    send({ kind: "set_default_share", share, machines })
+                  }
+                />
+              </span>
               <ModeSelect
                 label={t("settings.defaultsLabel")}
                 value={report.default_mode}

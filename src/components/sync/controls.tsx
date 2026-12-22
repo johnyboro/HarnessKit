@@ -151,9 +151,6 @@ export function ModeSelect({
           },
         ]
       : []),
-    ...(value === "untracked"
-      ? [{ value: "untracked", label: t("share.mode.untracked") }]
-      : []),
     // The machines disagree; picking anything else settles it.
     ...(value === "mixed"
       ? [{ value: "mixed", label: t("share.mode.mixed") }]
@@ -185,12 +182,14 @@ type Choice = { kind: Share["kind"] | null; machines: string[] };
 export function ShareSelect({
   label,
   share,
+  mixed = false,
   report,
   inherited,
   onChange,
 }: {
   label: string;
   share: Share;
+  mixed?: boolean;
   report: SyncReport;
   /** When set, an extra choice follows the setup; `own` says if it is off. */
   inherited?: { setup: string; own: boolean };
@@ -219,7 +218,12 @@ export function ShareSelect({
     setChoosing(false);
     if (!machines) return;
     // Closing the menu without changing a tick changes nothing.
-    if ([...machines].sort().join() === [...chosen].sort().join()) return;
+    if (
+      !mixed &&
+      share.kind === "selected" &&
+      [...machines].sort().join() === [...chosen].sort().join()
+    )
+      return;
     change("selected", machines);
   };
   const options = [
@@ -231,6 +235,7 @@ export function ShareSelect({
           },
         ]
       : []),
+    ...(mixed ? [{ value: "mixed", label: t("share.mode.mixed") }] : []),
     { value: "all", label: t("share.all") },
     { value: "selected", label: t("share.selected") },
     {
@@ -246,10 +251,11 @@ export function ShareSelect({
     <span className="inline-flex flex-wrap items-center gap-2">
       <AppSelect
         label={label}
-        value={kind ?? ""}
+        value={mixed && !choosing && !saving ? "mixed" : (kind ?? "")}
         options={options}
         saving={!!saving}
         onChange={(value) => {
+          if (value === "mixed") return;
           const next = value as Share["kind"] | "";
           if (next === "selected") {
             setChoosing(true);

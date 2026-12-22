@@ -537,12 +537,14 @@ impl Library {
             .or(definition.policy)
             .unwrap_or(snapshot.manifest.default_policy);
         let setup_id = super::setups::setup_id(definition.harness, &definition.name);
+        let setup_mode = self.setup_mode(&setup_id)?;
         let local_mode = self
             .bindings()?
             .get(&profile)
             .filter(|binding| binding.library == snapshot.manifest.id)
             .and_then(|binding| binding.modes.get(relative).copied())
-            .or(self.setup_mode(&setup_id)?);
+            .filter(|_| setup_mode != Some(SyncPolicy::Untracked))
+            .or(setup_mode);
         let policy = local_mode.unwrap_or(shared_policy);
         // Only a mode chosen on this machine skips confirmation: a change in the
         // shared library can never grant itself that.

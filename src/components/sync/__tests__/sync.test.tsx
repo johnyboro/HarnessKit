@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfileDetail, SetupPanel } from "@/components/agents/setup-panel";
+import { SyncSettings } from "@/components/environments/sync-settings";
 import { isUntouchedBuiltin, type SyncReport } from "@/lib/sync";
 import { useSyncStore } from "@/stores/sync-store";
 
@@ -103,6 +104,26 @@ describe("sharing a setup and its agents", () => {
   beforeEach(() => {
     transport.mockReset().mockResolvedValue(report);
     useSyncStore.setState({ report, error: undefined });
+  });
+
+  it("offers sharing and No sync for new setups", async () => {
+    render(<SyncSettings />);
+    expect(await screen.findByRole("option", { name: "No sync" })).toBeTruthy();
+    pick("Share with", "all");
+    await waitFor(() =>
+      expect(sent()).toContainEqual({
+        kind: "set_default_share",
+        share: "all",
+        machines: [],
+      }),
+    );
+    pick("Default sync mode", "untracked");
+    await waitFor(() =>
+      expect(sent()).toContainEqual({
+        kind: "set_default_mode",
+        mode: "untracked",
+      }),
+    );
   });
 
   it("shares one agent with selected machines", async () => {

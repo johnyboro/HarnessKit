@@ -1,7 +1,6 @@
 /** What `library_items` reports. Mirrors `ItemsResponse` in hk-core. */
 export type Mode = "untracked" | "subscribe" | "manual" | "automatic";
-/** The modes a person picks between; "untracked" only remains in old settings. */
-export const MODES: Mode[] = ["automatic", "manual", "subscribe"];
+export const MODES: Mode[] = ["automatic", "manual", "subscribe", "untracked"];
 
 /** Settings that differ between machines, when all of them are shown. */
 export type ModeShown = Mode | "mixed";
@@ -108,6 +107,7 @@ export type SyncReport = {
   items: SyncItem[];
   untracked: Candidate[];
   default_mode: ModeShown;
+  default_share?: Share | "mixed";
   remote: string | null;
   /** Machines without the remote copy that others have. */
   remote_missing?: string[];

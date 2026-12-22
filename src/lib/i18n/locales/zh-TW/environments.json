@@ -31,10 +31,10 @@
   "loading": "正在載入環境…",
   "settings": {
     "defaultsTitle": "本機的新增內容",
-    "defaultsHelp": "本機如何跟隨尚未選擇模式的設定。可在「代理」頁面依設定個別更改。",
+    "defaultsHelp": "分享範圍僅適用於新發現且處於自動模式的設定。不同步會暫停本機所有設定的自動收發，包括個別覆寫。程式庫歷史仍會同步。",
     "defaultsLabel": "預設同步模式",
     "defaultsTitleAll": "所有機器的新增內容",
-    "defaultsHelpAll": "各機器如何跟隨尚未選擇模式的設定。可在「代理」頁面依設定個別更改。",
+    "defaultsHelpAll": "分享範圍僅適用於新發現且處於自動模式的設定。不同步會暫停本機所有設定的自動收發，包括個別覆寫。程式庫歷史仍會同步。 大量操作會略過已暫停的機器，請個別恢復。",
     "remoteMissing": "未連接到 {{names}}。",
     "syncNow": "立即同步",
     "syncing": "同步中…",
@@ -59,7 +59,7 @@
       "automatic": "自動",
       "manual": "先詢問",
       "subscribe": "僅接收",
-      "untracked": "關閉",
+      "untracked": "不同步",
       "mixed": "不一致"
     },
     "modeHelp": {

@@ -31,10 +31,10 @@
   "loading": "Loading environments…",
   "settings": {
     "defaultsTitle": "New on this machine",
-    "defaultsHelp": "How this machine follows a setup you have not chosen a mode for. Change it per setup on the Agents page.",
+    "defaultsHelp": "Share with applies only to newly discovered setups on Auto. No sync pauses all automatic transfers to and from installed setups, including overrides. Library history still syncs.",
     "defaultsLabel": "Default sync mode",
     "defaultsTitleAll": "New on all machines",
-    "defaultsHelpAll": "How machines follow a setup you have not chosen a mode for. Change it per setup on the Agents page.",
+    "defaultsHelpAll": "Share with applies only to newly discovered setups on Auto. No sync pauses all automatic transfers to and from installed setups, including overrides. Library history still syncs. Paused machines are skipped. Resume them individually.",
     "remoteMissing": "Not connected on {{names}}.",
     "syncNow": "Sync now",
     "syncing": "Syncing…",
@@ -59,7 +59,7 @@
       "automatic": "Auto",
       "manual": "Ask first",
       "subscribe": "Receive only",
-      "untracked": "Off",
+      "untracked": "No sync",
       "mixed": "Mixed"
     },
     "modeHelp": {

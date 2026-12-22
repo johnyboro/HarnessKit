@@ -120,7 +120,9 @@ export const useSyncStore = create<SyncState>((set, get) => {
     const tell = async (env: string, what: SyncRequest) => {
       const name = nameOf(env);
       try {
-        known.set(env, await ask(env, what));
+        const outgoing =
+          what.kind === "set_default_mode" ? { ...what, bulk: true } : what;
+        known.set(env, await ask(env, outgoing));
         if (what === request) applied.add(name);
       } catch (failure) {
         // What it said before is not what it holds now.
@@ -172,7 +174,11 @@ export const useSyncStore = create<SyncState>((set, get) => {
             ...machine.report.items,
             ...machine.report.untracked,
           ].some((item) => (request.keys as string[]).includes(item.key));
-          if (machine.env !== "local" && holds) {
+          if (
+            machine.env !== "local" &&
+            machine.report.default_mode !== "untracked" &&
+            holds
+          ) {
             await tell(machine.env, request);
           }
         }

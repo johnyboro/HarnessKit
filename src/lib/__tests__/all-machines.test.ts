@@ -56,6 +56,19 @@ const both = [
 ];
 
 describe("all environments", () => {
+  it("leaves paused machines alone in bulk changes", () => {
+    const paused = machine("host", "Host", []);
+    paused.report.default_mode = "untracked";
+    expect(targets({ kind: "set_remote" }, [paused])).toEqual(["host"]);
+    for (const kind of [
+      "set_default_share",
+      "set_default_mode",
+      "set_setup_mode",
+    ]) {
+      expect(targets({ kind }, [...both, paused])).toEqual(["local", "n1"]);
+    }
+  });
+
   it("speaks for every machine and says where they differ", () => {
     const report = combine(both);
     expect(report.files[0]).toMatchObject({

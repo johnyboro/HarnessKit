@@ -227,8 +227,17 @@ This replaces the item and file lists on the Environments page.
 - **Share with** (same on every machine): all machines, selected machines, or
   this machine only. Only "this machine only" keeps something out of the
   library; "selected" is not secrecy, since library history is copied everywhere.
-- **This machine** (per machine): Auto, Ask first, Receive only. A named Hermes
-  profile asks first until a mode is chosen for it.
+- **New on this machine**: Share with is local by default. Only newly discovered
+  setups on Auto inherit an outgoing audience. Changing it never republishes
+  known setups, replaces an audience, or removes a setup from other machines.
+- **No sync** pauses native sync in both directions. At machine or setup level
+  it takes precedence over existing overrides without erasing them. Resume a
+  paused machine individually; bulk mode changes skip it. The shared Git history
+  is still replicated. This is not access control: direct administration of a
+  machine (including installing or removing extensions) is separate from sync.
+- **This machine** (per machine): Auto, Ask first, Receive only, No sync. Named Hermes
+  profiles inherit the machine default like other setups. Set an explicit
+  mode before enabling Auto if a same-named profile has a different purpose.
 - Files (agents, instructions, settings) can differ from their setup in both.
 - A shared setup on Auto publishes new skills and MCP servers by itself.
   Untouched Hermes bundled skills (`skills/.bundled_manifest`) never sync.

@@ -251,6 +251,11 @@ impl Library {
                 documents: BTreeMap::new(),
                 skills: None,
             };
+            let setup = super::setups::setup_id(definition.harness, &definition.name);
+            if self.effective_mode(&setup)? == super::library::SyncPolicy::Untracked {
+                profiles.push(profile);
+                continue;
+            }
             if let Some(binding) = binding {
                 let selector = &binding.selector;
                 let native_profile = selector.native_profile.as_deref();

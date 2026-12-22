@@ -44,6 +44,10 @@ pub struct Host<'a> {
 struct Local {
     #[serde(default)]
     default_mode: SyncPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_share: Option<merge::Audience>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    seen_setups: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     setups: BTreeMap<String, LocalSetup>,
     #[serde(default)]
@@ -57,21 +61,15 @@ struct LocalSetup {
 }
 
 impl Local {
-    /// What a setup does when no mode was chosen for it. A named Hermes profile
-    /// always asks first: it may be a different agent under the same name.
-    fn fallback_mode(&self, setup: &str) -> SyncPolicy {
-        if setup.contains('@') {
-            SyncPolicy::Manual
-        } else {
-            self.default_mode
-        }
-    }
-
     fn setup_mode(&self, setup: &str) -> SyncPolicy {
+        // Pause, don't erase previously chosen overrides.
+        if self.default_mode == SyncPolicy::Untracked {
+            return SyncPolicy::Untracked;
+        }
         self.setups
             .get(setup)
             .and_then(|setup| setup.mode)
-            .unwrap_or_else(|| self.fallback_mode(setup))
+            .unwrap_or(self.default_mode)
     }
 }
 
@@ -102,8 +100,15 @@ pub enum ItemRequest {
         key: String,
         mode: SyncPolicy,
     },
+    SetDefaultShare {
+        share: ShareKind,
+        #[serde(default)]
+        machines: BTreeSet<Uuid>,
+    },
     SetDefaultMode {
         mode: SyncPolicy,
+        #[serde(default)]
+        bulk: bool,
     },
     /// Replace this machine's copy with the library's.
     Apply {
@@ -226,6 +231,7 @@ pub struct ItemsReport {
     pub items: Vec<ItemView>,
     pub untracked: Vec<Candidate>,
     pub default_mode: SyncPolicy,
+    pub default_share: Share,
     pub remote: Option<String>,
     pub revision: String,
     /// This machine's ID.
@@ -662,13 +668,18 @@ impl Cycle<'_> {
     }
 
     fn mode(&self, key: &str) -> SyncPolicy {
-        if let Some(mode) = self.local.items.get(key).and_then(|item| item.mode) {
-            return mode;
-        }
-        match parse_key(key) {
+        let parent = match parse_key(key) {
             Ok((_, agent, _)) if agent != SHARED => self.local.setup_mode(agent),
             _ => self.local.default_mode,
+        };
+        if parent == SyncPolicy::Untracked {
+            return parent;
         }
+        self.local
+            .items
+            .get(key)
+            .and_then(|item| item.mode)
+            .unwrap_or(parent)
     }
 
     fn shared_here(&self, agent: &str) -> bool {
@@ -757,6 +768,10 @@ impl Cycle<'_> {
     }
 
     fn publish(&mut self, key: &str) -> Result<()> {
+        ensure!(
+            self.mode(key) != SyncPolicy::Untracked,
+            "No sync is active for {key}"
+        );
         // Every agent reads that folder, so a skill in it is never copied to
         // other machines: that would show it to agents nobody chose.
         ensure!(
@@ -778,6 +793,10 @@ impl Cycle<'_> {
     }
 
     fn deploy(&mut self, key: &str, files: &SkillFiles) -> Result<()> {
+        ensure!(
+            self.mode(key) != SyncPolicy::Untracked,
+            "No sync is active for {key}"
+        );
         let (_, agent, name) = parse_key(key)?;
         ensure!(
             files.contains_key("SKILL.md"),
@@ -1020,6 +1039,9 @@ impl Cycle<'_> {
     fn set_enabled(&mut self, key: &str, enabled: bool) -> Result<()> {
         parse_key(key)?;
         let key = self.canonical(key);
+        if self.mode(&key) == SyncPolicy::Untracked {
+            return Ok(());
+        }
         // Something nobody shared stays a choice of its own machine.
         if let Some(item) = self.shared.items.get_mut(&key) {
             item.enabled = enabled;
@@ -1044,7 +1066,8 @@ impl Cycle<'_> {
         match kind {
             "skill" => {
                 let key = format!("skill/{setup}/{name}");
-                if self.shared.items.contains_key(&key) {
+                if self.shared.items.contains_key(&key) && self.mode(&key) != SyncPolicy::Untracked
+                {
                     return self.set_enabled(&key, enabled);
                 }
                 let dir = self
@@ -1236,7 +1259,7 @@ impl Cycle<'_> {
             };
             let (status, error) = match self.evaluate(key, act).and_then(|status| {
                 self.refresh_rows()?;
-                if act && status != "deleted" {
+                if act && status != "deleted" && status != "off" {
                     self.apply_enabled(key)?;
                     self.refresh_rows()?;
                 }
@@ -1284,6 +1307,11 @@ impl Cycle<'_> {
             items,
             untracked,
             default_mode: self.local.default_mode,
+            default_share: self
+                .local
+                .default_share
+                .as_ref()
+                .map_or_else(Share::local, Share::of),
             remote: self.library.remote(),
             revision: self.head()?,
             machine: Some(self.machine),
@@ -1344,8 +1372,8 @@ impl Library {
     pub(super) fn setup_mode(&self, setup: &str) -> Result<Option<SyncPolicy>> {
         let local = self.local_items()?;
         let chosen = local.setups.get(setup).and_then(|setup| setup.mode);
-        let fallback = local.fallback_mode(setup);
-        Ok(chosen.or((fallback != SyncPolicy::Manual).then_some(fallback)))
+        let mode = local.setup_mode(setup);
+        Ok((chosen.is_some() || mode != SyncPolicy::Manual).then_some(mode))
     }
 
     /// The mode shown for a setup.
@@ -1390,9 +1418,23 @@ impl Library {
             ItemRequest::SetFileMode { setup, path, mode } => {
                 self.set_file_mode(setup, path, *mode)?;
             }
-            ItemRequest::SetDefaultMode { mode } => {
+            ItemRequest::SetDefaultShare { share, machines } => {
+                let audience = Share::audience(*share, machines.clone())?;
+                // A new default never publishes an existing setup retroactively.
+                let roots = setups::local_roots()?;
                 let _lock = self.lock()?;
                 let mut local = self.local_items()?;
+                local.default_share = audience;
+                local.seen_setups.extend(roots.into_keys());
+                save_state(&self.data_dir().join(LOCAL), &local)?;
+            }
+            ItemRequest::SetDefaultMode { mode, bulk } => {
+                let _lock = self.lock()?;
+                let mut local = self.local_items()?;
+                // The caller's cached report may predate a local pause.
+                if *bulk && local.default_mode == SyncPolicy::Untracked {
+                    return Ok(false);
+                }
                 local.default_mode = *mode;
                 save_state(&self.data_dir().join(LOCAL), &local)?;
             }
@@ -1481,6 +1523,9 @@ impl Library {
                 ItemRequest::Delete { keys } => {
                     for key in keys {
                         parse_key(&key)?;
+                        if cycle.mode(&key) == SyncPolicy::Untracked {
+                            continue;
+                        }
                         if cycle.shared.items.contains_key(&key) {
                             cycle.delete_shared(&key)?;
                         }
@@ -1558,6 +1603,47 @@ impl Library {
         merge::init(&self.checkout(), &self.template()?)
     }
 
+    /// Only a newly discovered local setup can inherit an outgoing audience.
+    /// Never change an existing library audience or undo a later unshare.
+    pub(super) fn share_new_setups<'a>(
+        &self,
+        roots: impl Iterator<Item = &'a String>,
+    ) -> Result<()> {
+        let local = self.local_items()?;
+        let Some(audience) = local.default_share.as_ref() else {
+            return Ok(());
+        };
+        let new: Vec<_> = roots
+            .filter(|id| !local.seen_setups.contains(*id))
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let state = self.shared_now()?;
+        let publish: Vec<_> = new
+            .iter()
+            .filter(|id| {
+                !state.setups.contains_key(*id) && local.setup_mode(id) == SyncPolicy::Automatic
+            })
+            .collect();
+        if !publish.is_empty() {
+            self.edit_state("Share new setups", &[], |state| {
+                for id in publish {
+                    state
+                        .setups
+                        .entry(id.clone())
+                        .or_insert_with(|| audience.clone());
+                }
+                Ok(())
+            })?;
+        }
+        let _lock = self.lock()?;
+        let mut current = self.local_items()?;
+        current.seen_setups.extend(new);
+        save_state(&self.data_dir().join(LOCAL), &current)
+    }
+
     /// Files: make every tracked document apply to this machine, then run the
     /// document engine under each file's mode.
     fn sync_files(&self, _node_name: &str) -> Result<()> {
@@ -1570,6 +1656,10 @@ impl Library {
                 expected_revision: snapshot.revision,
                 change: LibraryEditKind::EnrollLocal,
             })?;
+        }
+        if self.local_items()?.default_mode == SyncPolicy::Untracked {
+            self.share_new_setups(setups::local_roots()?.keys())?;
+            return Ok(());
         }
         self.track_setup_files(identity.id)?;
         let snapshot = self.status()?;
@@ -1804,4 +1894,123 @@ pub struct ItemsResponse {
     #[serde(flatten)]
     pub report: ItemsReport,
     pub peers: Vec<PeerSync>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sharing_defaults_round_trip_and_require_a_selection() {
+        let id = Uuid::new_v4();
+        let local: Local = serde_json::from_value(serde_json::json!({
+            "default_share": {"machines": [id]}
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(local).unwrap()["default_share"]["machines"][0],
+            id.to_string()
+        );
+        assert!(
+            serde_json::from_str::<ItemRequest>(
+                r#"{"kind":"set_default_share","share":"all","machines":[]}"#
+            )
+            .is_ok()
+        );
+        assert!(Share::audience(ShareKind::Selected, BTreeSet::new()).is_err());
+    }
+
+    #[test]
+    fn new_setups_use_audience_only_once() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let library = Library::new(dir.path().to_owned());
+        library.ensure_local("Desk")?;
+        let id = EnvironmentIdentity::load(dir.path())?.unwrap().id;
+        let local = Local {
+            default_mode: SyncPolicy::Automatic,
+            default_share: Some(merge::Audience {
+                machines: Some([id].into()),
+            }),
+            seen_setups: ["codex".to_owned()].into(),
+            ..Local::default()
+        };
+        save_state(&dir.path().join(LOCAL), &local)?;
+        let roots = ["codex".to_owned(), "hermes@new".to_owned()];
+        library.share_new_setups(roots.iter())?;
+        let state = library.shared_now()?;
+        assert!(!state.setups.contains_key("codex"));
+        assert_eq!(state.setups["hermes@new"].machines, Some([id].into()));
+        library.share_setup("hermes@new", None)?;
+        library.share_new_setups(roots.iter())?;
+        assert!(library.shared_now()?.setups.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn paused_machine_rejects_item_publication() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let library = Library::new(dir.path().to_owned());
+        library.ensure_local("Host")?;
+        let store = Mutex::new(Store::open(&dir.path().join("test.db"))?);
+        let host = Host {
+            store: &store,
+            adapters: &[],
+        };
+        let local = Local {
+            default_mode: SyncPolicy::Untracked,
+            ..Local::default()
+        };
+        save_state(&dir.path().join(LOCAL), &local)?;
+        let before = library.status()?.revision;
+        let result = library.with_cycle(&host, |cycle| cycle.publish("mcp/codex/example"));
+        assert!(result.is_err_and(|e| e.to_string().contains("No sync")));
+        assert_eq!(library.status()?.revision, before);
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_mode_cannot_resume_a_paused_machine() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let library = Library::new(dir.path().to_owned());
+        library.ensure_local("Host")?;
+        let local = Local {
+            default_mode: SyncPolicy::Untracked,
+            ..Local::default()
+        };
+        save_state(&dir.path().join(LOCAL), &local)?;
+        let request =
+            serde_json::from_str(r#"{"kind":"set_default_mode","mode":"automatic","bulk":true}"#)?;
+        library.prepare("Host", &request)?;
+        assert_eq!(library.local_items()?.default_mode, SyncPolicy::Untracked);
+        Ok(())
+    }
+
+    #[test]
+    fn no_sync_pauses_previously_automatic_setups() {
+        let mut local = Local::default();
+        local.setups.entry("hermes@ops".into()).or_default().mode = Some(SyncPolicy::Automatic);
+        local.default_mode = SyncPolicy::Untracked;
+        assert_eq!(local.setup_mode("hermes@ops"), SyncPolicy::Untracked);
+        local.default_mode = SyncPolicy::Manual;
+        assert_eq!(local.setup_mode("hermes@ops"), SyncPolicy::Automatic);
+    }
+
+    #[test]
+    fn named_profiles_inherit_machine_mode_unless_overridden() {
+        let mut local = Local::default();
+        let profile = "hermes@research";
+        for mode in [
+            SyncPolicy::Manual,
+            SyncPolicy::Automatic,
+            SyncPolicy::Subscribe,
+            SyncPolicy::Untracked,
+        ] {
+            local.default_mode = mode;
+            assert_eq!(local.setup_mode(profile), mode);
+        }
+        local.setups.entry(profile.into()).or_default().mode = Some(SyncPolicy::Manual);
+        local.default_mode = SyncPolicy::Automatic;
+        assert_eq!(local.setup_mode(profile), SyncPolicy::Manual);
+        assert_eq!(local.setup_mode("hermes@assistant"), SyncPolicy::Automatic);
+    }
 }
